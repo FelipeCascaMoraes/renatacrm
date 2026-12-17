@@ -1,37 +1,41 @@
 import "server-only";
-import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 
-let app: App | null | undefined;
-let db: Firestore | undefined;
+// Verificação do login no servidor.
+//
+// Não usamos firebase-admin/auth aqui: ele depende do jwks-rsa, que faz require() do
+// pacote "jose" (só ESM) e quebra no runtime da Vercel com ERR_REQUIRE_ESM.
+// Validamos o ID token do Firebase diretamente, como a documentação do Firebase orienta
+// para bibliotecas JWT de terceiros: assinatura pelas chaves públicas do Google,
+// emissor, público (projeto), expiração e "sub".
 
-/** Retorna o app do Firebase Admin, ou null se as credenciais não estiverem configuradas. */
-function obterApp(): App | null {
-  if (app !== undefined) return app;
+const CHAVES_GOOGLE = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),
+);
+
+let projeto: string | null | undefined;
+
+/** ID do projeto Firebase (da conta de serviço), ou null se o Firebase não estiver configurado. */
+function projetoFirebase(): string | null {
+  if (projeto !== undefined) return projeto;
   const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_BASE64;
-  if (!b64) return (app = null);
-  const conta = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
-  app = getApps()[0] ?? initializeApp({ credential: cert(conta), projectId: conta.project_id });
-  return app;
+  projeto = b64 ? (JSON.parse(Buffer.from(b64, "base64").toString("utf8")).project_id as string) : null;
+  return projeto;
 }
 
-export const firebaseConfigurado = () => obterApp() !== null;
+export const firebaseConfigurado = () => projetoFirebase() !== null;
 
-export function firestore(): Firestore {
-  const a = obterApp();
-  if (!a) throw new Error("Firebase não configurado");
-  if (!db) {
-    db = getFirestore(a);
-    db.settings({ ignoreUndefinedProperties: true });
-  }
-  return db;
-}
-
-export function authAdmin() {
-  const a = obterApp();
-  if (!a) throw new Error("Firebase não configurado");
-  return getAuth(a);
+/** Valida um ID token do Firebase Auth e retorna o uid do usuário. */
+export async function verificarToken(token: string): Promise<string> {
+  const id = projetoFirebase();
+  if (!id) throw new Error("Firebase não configurado");
+  const { payload } = await jwtVerify(token, CHAVES_GOOGLE, {
+    issuer: `https://securetoken.google.com/${id}`,
+    audience: id,
+    algorithms: ["RS256"],
+  });
+  if (typeof payload.sub !== "string" || !payload.sub) throw new Error("Token sem usuário");
+  return payload.sub;
 }
 
 /**
@@ -44,7 +48,7 @@ export async function exigirLogin(request: Request): Promise<Response | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return Response.json({ erro: "Faça login para continuar." }, { status: 401 });
   try {
-    await authAdmin().verifyIdToken(token);
+    await verificarToken(token);
     return null;
   } catch {
     return Response.json({ erro: "Sessão expirada. Entre novamente." }, { status: 401 });
