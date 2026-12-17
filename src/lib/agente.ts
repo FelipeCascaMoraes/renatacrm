@@ -1,0 +1,185 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import type { Banco, Contato, Conversa } from "./types";
+
+export const MODELO = "claude-opus-5-5";
+
+export interface DecisaoIA {
+  resposta: string;
+  escalar: boolean;
+  motivoEscalacao: string;
+  etapaSugeridaId: string;
+  procedimentoInteresse: string;
+  modo: "claude" | "demonstracao";
+}
+
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse"],
+  properties: {
+    resposta: { type: "string", description: "Mensagem a ser enviada no WhatsApp para a cliente." },
+    escalar: { type: "boolean", description: "true quando a conversa precisa da Renata/equipe humana." },
+    motivoEscalacao: { type: "string", description: "Motivo curto da transferência, ou string vazia." },
+    etapaSugeridaId: { type: "string", description: "id da etapa do funil que melhor descreve o lead agora." },
+    procedimentoInteresse: { type: "string", description: "Nome do procedimento de interesse, ou string vazia." },
+  },
+} as const;
+
+export function temChaveAnthropic() {
+  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+}
+
+/** Prompt estável (persona + base de conhecimento) — fica em cache entre mensagens. */
+export function montarPromptSistema(banco: Banco) {
+  const { clinica, assistente, etapas, procedimentos } = banco.configuracoes;
+  const base = banco.conhecimento
+    .filter((k) => k.ativo)
+    .map((k) => `### ${k.titulo} (${k.categoria})\n${k.conteudo}`)
+    .join("\n\n");
+  const tabela = procedimentos.map((p) => `- ${p.nome} (${p.categoria}): a partir de R$ ${p.preco}, ~${p.duracaoMin} min`).join("\n");
+  const listaEtapas = etapas.map((e) => `- ${e.id}: ${e.nome}`).join("\n");
+
+  return `Você é a ${assistente.nome} de ${clinica.nome}, atendendo clientes pelo WhatsApp em português do Brasil.
+
+Clínica: ${clinica.nome}. Responsável: ${clinica.responsavel}.
+Endereço: ${clinica.endereco}. Horário: ${clinica.horario}. Telefone: ${clinica.telefone}. Instagram: ${clinica.instagram}.
+
+Tom de voz: ${assistente.tom}
+
+Seu objetivo é tirar dúvidas com base apenas nas informações abaixo e conduzir a cliente para uma avaliação. Escreva mensagens curtas, como no WhatsApp (até 3 parágrafos curtos), sem markdown, sem títulos e sem asteriscos.
+
+Regras:
+- Use somente a base de conhecimento e a tabela de procedimentos. Se a informação não estiver aqui, diga que vai confirmar com a Renata e marque escalar = true.
+- Nunca faça diagnóstico, nunca prometa resultado e nunca indique medicamentos.
+- Não confirme horários na agenda: pergunte o melhor dia e período e diga que a Renata confirma em seguida.
+- Marque escalar = true quando a cliente pedir para falar com a Renata ou uma pessoa, relatar reação, dor, alergia ou problema após procedimento, fizer reclamação, pedir reembolso ou cancelamento, ou quando você não tiver segurança na resposta. Palavras de alerta: ${assistente.palavrasEscalacao.join(", ")}.
+- Quando escalar, a resposta deve avisar com gentileza que a Renata vai continuar o atendimento.
+${assistente.instrucoesExtras ? `- ${assistente.instrucoesExtras}` : ""}
+
+Etapas do funil (escolha o id mais adequado para etapaSugeridaId; avance só quando houver sinal claro, e nunca use etapas de ganho ou perda por conta própria):
+${listaEtapas}
+
+Procedimentos e valores:
+${tabela}
+
+Base de conhecimento:
+${base}`;
+}
+
+function contexto(contato: Contato | undefined, conversa: Conversa, banco: Banco) {
+  const etapa = banco.configuracoes.etapas.find((e) => e.id === contato?.etapaId);
+  return `Dados do lead: nome ${contato?.nome ?? "desconhecido"}; etapa atual ${etapa?.id ?? "novo"}; procedimento de interesse ${
+    contato?.procedimentoInteresse || "não informado"
+  }. Conversa ${conversa.mensagens.filter((m) => m.autor === "cliente").length <= 1 ? "nova" : "em andamento"}.`;
+}
+
+function historico(conversa: Conversa): Anthropic.Beta.BetaMessageParam[] {
+  const msgs: Anthropic.Beta.BetaMessageParam[] = [];
+  for (const m of conversa.mensagens) {
+    if (m.autor === "sistema") continue;
+    const role = m.autor === "cliente" ? "user" : "assistant";
+    const texto = m.autor === "equipe" ? `[Mensagem da Renata/equipe] ${m.texto}` : m.texto;
+    const ultima = msgs[msgs.length - 1];
+    if (ultima && ultima.role === role) ultima.content = `${ultima.content as string}\n${texto}`;
+    else msgs.push({ role, content: texto });
+  }
+  // A API exige que a conversa comece com o usuário.
+  while (msgs.length && msgs[0].role !== "user") msgs.shift();
+  return msgs;
+}
+
+export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<DecisaoIA> {
+  const contato = banco.contatos.find((c) => c.id === conversa.contatoId);
+  if (!temChaveAnthropic()) return respostaDemonstracao(banco, conversa, contato);
+
+  const client = new Anthropic();
+  const mensagens = historico(conversa);
+  if (!mensagens.length || mensagens[mensagens.length - 1].role !== "user") {
+    throw new Error("A última mensagem precisa ser da cliente para a IA responder.");
+  }
+  // Contexto do lead como mensagem de sistema no fim: mantém o prefixo (persona + base) em cache.
+  mensagens.push({ role: "system", content: contexto(contato, conversa, banco) });
+
+  const r = await client.beta.messages.create({
+    model: MODELO,
+    max_tokens: 4000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA as unknown as Record<string, unknown> } },
+    system: [{ type: "text", text: montarPromptSistema(banco), cache_control: { type: "ephemeral" } }],
+    messages: mensagens,
+  });
+
+  if (r.stop_reason === "refusal") {
+    return {
+      resposta: "Vou pedir para a Renata continuar seu atendimento por aqui, tudo bem? 🌸",
+      escalar: true,
+      motivoEscalacao: "A IA não pôde responder a esta mensagem.",
+      etapaSugeridaId: contato?.etapaId ?? "novo",
+      procedimentoInteresse: contato?.procedimentoInteresse ?? "",
+      modo: "claude",
+    };
+  }
+  const texto = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  const json = JSON.parse(texto) as Omit<DecisaoIA, "modo">;
+  return { ...json, modo: "claude" };
+}
+
+/** Modo demonstração: funciona sem chave de API, por palavras-chave na base de conhecimento. */
+function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contato): DecisaoIA {
+  const ultima = [...conversa.mensagens].reverse().find((m) => m.autor === "cliente")?.texto ?? "";
+  const t = ultima.toLowerCase();
+  const { assistente, procedimentos } = banco.configuracoes;
+  const primeiroNome = contato?.nome.split(" ")[0] ?? "";
+  const etapaAtual = contato?.etapaId ?? "novo";
+
+  const normal = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  const tn = normal(t);
+  const palavras = tn.split(/[^a-z0-9]+/).filter(Boolean);
+  // Expressões com espaço: busca literal. Palavras soltas: aceita variações ("alergia" ~ "alérgica").
+  const alerta = assistente.palavrasEscalacao.find((p) => {
+    const pn = normal(p.trim());
+    if (!pn) return false;
+    if (pn.includes(" ")) return tn.includes(pn);
+    const radical = pn.length <= 4 ? pn : pn.slice(0, pn.length - 2);
+    return palavras.some((w) => (pn.length <= 4 ? w === pn : w.startsWith(radical)));
+  });
+  if (alerta) {
+    return {
+      resposta: `Entendi${primeiroNome ? `, ${primeiroNome}` : ""}. Vou pedir para a Renata continuar seu atendimento pessoalmente, ela já te responde por aqui 🌸`,
+      escalar: true,
+      motivoEscalacao: `Mensagem com palavra de alerta: "${alerta}".`,
+      etapaSugeridaId: etapaAtual,
+      procedimentoInteresse: contato?.procedimentoInteresse ?? "",
+      modo: "demonstracao",
+    };
+  }
+
+  const proc = procedimentos.find((p) => normal(p.nome).split(/\s+/).some((w) => w.length > 4 && tn.includes(w)));
+  const querAgendar = /agend|horario|marcar|sabado|segunda|terca|quarta|quinta|sexta|amanha|disponivel/.test(tn);
+
+  let resposta: string;
+  let etapa = etapaAtual === "novo" ? "atendimento" : etapaAtual;
+  if (querAgendar) {
+    resposta = `Perfeito${primeiroNome ? `, ${primeiroNome}` : ""}! A avaliação é gratuita e sem compromisso. Me conta o melhor dia e período (manhã ou tarde) que a Renata confirma o horário com você em seguida 😊`;
+    etapa = "avaliacao-agendada";
+  } else if (proc) {
+    const kb = banco.conhecimento.find((k) => k.ativo && normal(k.titulo).includes(normal(proc.nome).split(" ")[0]));
+    resposta = `${proc.nome} é a partir de R$ ${proc.preco} e leva cerca de ${proc.duracaoMin} minutos.${kb ? ` ${kb.conteudo.split(". ").slice(0, 2).join(". ")}.` : ""} Quer agendar uma avaliação gratuita com a Renata?`;
+  } else if (/preco|valor|quanto|custa/.test(tn)) {
+    resposta = `Os valores começam em R$ ${Math.min(...procedimentos.map((p) => p.preco))} e o valor final é definido na avaliação, que é gratuita. Qual procedimento você tem interesse?`;
+  } else if (/endereco|onde|local|fica|estacion/.test(tn)) {
+    resposta = `Ficamos na ${banco.configuracoes.clinica.endereco}, com estacionamento no local. Atendemos ${banco.configuracoes.clinica.horario.toLowerCase()}.`;
+  } else {
+    resposta = assistente.mensagemBoasVindas;
+  }
+  return {
+    resposta,
+    escalar: false,
+    motivoEscalacao: "",
+    etapaSugeridaId: etapa,
+    procedimentoInteresse: proc?.nome ?? contato?.procedimentoInteresse ?? "",
+    modo: "demonstracao",
+  };
+}

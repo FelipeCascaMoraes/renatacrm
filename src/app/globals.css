@@ -1,26 +1,44 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Paleta Renata Cascaioli: off-white, bege, dourado champagne, ameixa (logo) e grafite */
+@theme {
+  --color-fundo: #FAF8F4;
+  --color-bege: #F3EEE5;
+  --color-bege2: #F1E8D8;
+  --color-linha: #EBE5DA;
+  --color-ouro: #B0894F;
+  --color-ouro-esc: #96733F;
+  --color-ouro-claro: #E6C48D;
+  --color-ameixa: #4A2B4C;
+  --color-ameixa-esc: #36203A;
+  --color-ameixa-claro: #F2ECF2;
+  --color-tinta: #2A2926;
+  --color-texto: #4A4842;
+  --color-suave: #6B6862;
+  --color-mudo: #87837A;
+  --color-verde: #1FA855;
+  --color-perigo: #B4483C;
+  --font-serif: var(--font-playfair), Georgia, serif;
+  --font-sans: var(--font-poppins), system-ui, sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html, body { height: 100%; }
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-fundo);
+  color: var(--color-tinta);
+  font-family: var(--font-sans);
 }
+
+@utility cartao { @apply bg-white rounded-2xl border border-linha shadow-[0_1px_2px_rgba(42,41,38,0.04)]; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap; }
+@utility btn-primario { @apply btn bg-ameixa text-white hover:bg-ameixa-esc; }
+@utility btn-ouro { @apply btn bg-ouro text-white hover:bg-ouro-esc; }
+@utility btn-linha { @apply btn border border-linha bg-white text-tinta hover:border-ouro hover:text-ouro-esc; }
+@utility btn-suave { @apply btn bg-ameixa-claro text-ameixa hover:bg-[#E7DDE8]; }
+@utility campo { @apply w-full rounded-xl border border-linha bg-white px-3 py-2 text-sm text-tinta outline-none transition focus:border-ouro focus:ring-2 focus:ring-ouro/20 placeholder:text-mudo; }
+@utility rotulo { @apply block text-xs font-medium text-suave mb-1; }
+@utility chip { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium; }
+
+.rolagem::-webkit-scrollbar { width: 8px; height: 8px; }
+.rolagem::-webkit-scrollbar-thumb { background: #DDD5C7; border-radius: 99px; }
+.rolagem::-webkit-scrollbar-track { background: transparent; }

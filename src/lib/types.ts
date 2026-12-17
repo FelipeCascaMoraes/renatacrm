@@ -1,0 +1,107 @@
+export type Origem = "Instagram" | "Google" | "Indicação" | "Site" | "WhatsApp" | "Facebook" | "Outro";
+
+export interface Contato {
+  id: string;
+  nome: string;
+  telefone: string;
+  email?: string;
+  origem: Origem;
+  etapaId: string;
+  procedimentoInteresse?: string;
+  valorEstimado?: number;
+  tags: string[];
+  observacoes?: string;
+  aniversario?: string;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
+export type StatusConversa = "ia" | "equipe" | "pausada" | "encerrada";
+export type AutorMensagem = "cliente" | "ia" | "equipe" | "sistema";
+
+export interface Mensagem {
+  id: string;
+  autor: AutorMensagem;
+  texto: string;
+  criadoEm: string;
+}
+
+export interface Conversa {
+  id: string;
+  contatoId: string;
+  canal: "whatsapp";
+  status: StatusConversa;
+  naoLidas: number;
+  motivoEscalacao?: string;
+  mensagens: Mensagem[];
+  atualizadoEm: string;
+}
+
+export interface Transacao {
+  id: string;
+  tipo: "receita" | "despesa";
+  descricao: string;
+  categoria: string;
+  valor: number;
+  data: string; // YYYY-MM-DD
+  status: "pago" | "pendente";
+  formaPagamento: "Pix" | "Cartão de crédito" | "Cartão de débito" | "Dinheiro" | "Boleto";
+  contatoId?: string;
+}
+
+export type CategoriaConhecimento = "Procedimentos" | "Preços" | "Políticas" | "Clínica" | "Perguntas frequentes";
+
+export interface ItemConhecimento {
+  id: string;
+  titulo: string;
+  categoria: CategoriaConhecimento;
+  conteudo: string;
+  ativo: boolean;
+  atualizadoEm: string;
+}
+
+export interface EtapaFunil {
+  id: string;
+  nome: string;
+  cor: string;
+  tipo: "aberta" | "ganho" | "perdido";
+}
+
+export interface Procedimento {
+  id: string;
+  nome: string;
+  categoria: "Pele" | "Sobrancelhas" | "Corpo e bem-estar";
+  preco: number;
+  duracaoMin: number;
+}
+
+export interface Configuracoes {
+  clinica: {
+    nome: string;
+    responsavel: string;
+    telefone: string;
+    endereco: string;
+    horario: string;
+    instagram: string;
+  };
+  assistente: {
+    nome: string;
+    ativo: boolean;
+    tom: string;
+    mensagemBoasVindas: string;
+    instrucoesExtras: string;
+    palavrasEscalacao: string[];
+  };
+  etapas: EtapaFunil[];
+  procedimentos: Procedimento[];
+}
+
+export interface Banco {
+  contatos: Contato[];
+  conversas: Conversa[];
+  transacoes: Transacao[];
+  conhecimento: ItemConhecimento[];
+  configuracoes: Configuracoes;
+}
+
+export type Colecao = "contatos" | "conversas" | "transacoes" | "conhecimento";

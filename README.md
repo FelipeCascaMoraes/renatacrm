@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CRM · Renata Cascaioli
 
-## Getting Started
+CRM com assistente virtual (IA) para a Renata Cascaioli · Estética e Sobrancelhas.
+Versão para testes **locais**: os dados ficam em `data/db.json` (criado na primeira execução com dados de exemplo).
 
-First, run the development server:
+## Rodar
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # opcional: coloque sua ANTHROPIC_API_KEY
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Páginas
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Página | O que faz |
+|---|---|
+| Dashboard | Contatos, conversas, % de respostas pela IA, avaliações, faturamento, a receber, conversão; gráficos de receitas/despesas, funil e origem; conversas que precisam da equipe |
+| Contatos | Lista com filtros por etapa e origem, cadastro, edição, exclusão e atalho para a conversa |
+| Funil de vendas | Kanban com arrastar e soltar entre etapas, valor por etapa |
+| Financeiro | Receitas e despesas por mês, saldo, a receber, marcar como pago |
+| Central de conversas | Filtros (Todas, Não lidas, Com a IA, Com a equipe, Pausadas, Encerradas), assumir / devolver para a IA, pausar, encerrar, registrar aceite |
+| Base de conhecimento | Conteúdos que a IA usa (ativar/desativar) e simulador para testar respostas |
+| Configurações | Dados da clínica, assistente (tom, boas-vindas, palavras de transferência), etapas do funil, procedimentos e preços, restaurar dados de exemplo |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Como a IA funciona
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Cada mensagem de cliente numa conversa **com a IA** gera uma resposta do Claude (`claude-opus-5-5`), usando apenas a base de conhecimento, os procedimentos e os dados da clínica.
+- A resposta é estruturada: texto, se deve **transferir para a equipe** (e o motivo), etapa sugerida do funil e procedimento de interesse.
+- A IA só avança leads entre etapas abertas; ganho/perda ficam com a equipe. **Registrar aceite** move para "Fechado" e lança a receita pendente.
+- Quando a equipe envia uma mensagem, ela assume a conversa e a IA para de responder até "Devolver para a IA".
+- Sem WhatsApp conectado: use **Simular nova conversa** e o seletor **Simular cliente** na Central de conversas.
