@@ -20,8 +20,8 @@ export function Sidebar() {
   const { banco } = useDados();
   const pendentes = banco?.conversas.filter((c) => c.status === "equipe" && c.naoLidas > 0).length ?? 0;
   return (
-    <aside className="flex w-[248px] shrink-0 flex-col border-r border-linha bg-white">
-      <div className="flex h-[92px] items-center justify-center border-b border-linha px-4">
+    <aside className="flex w-[248px] shrink-0 flex-col border-r border-rosa-linha bg-gradient-to-b from-rosa-claro via-rosa to-rosa-medio">
+      <div className="flex h-[92px] items-center justify-center border-b border-rosa-linha px-4">
         <Image src="/brand/logo-recortado.png" alt="Renata Cascaioli – Estética e Sobrancelhas" width={407} height={184} className="h-auto w-[180px]" priority />
       </div>
       <nav className="flex-1 space-y-1 p-3">
@@ -32,11 +32,14 @@ export function Sidebar() {
             <Link
               key={p.href}
               href={p.href}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${
-                ativo ? "bg-ameixa text-white" : "text-texto hover:bg-bege"
+              className={`relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm transition-colors ${
+                ativo
+                  ? "border-white/80 bg-white/75 font-medium text-ameixa shadow-sm"
+                  : "border-transparent text-texto hover:bg-white/45"
               }`}
             >
-              <Icone size={18} className={ativo ? "text-ouro-claro" : "text-ouro"} />
+              {ativo && <span className="absolute -left-3 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-ameixa" />}
+              <Icone size={18} className={ativo ? "text-ameixa" : "text-ouro"} />
               <span className="flex-1">{p.rotulo}</span>
               {p.href === "/conversas" && pendentes > 0 && (
                 <span className="chip bg-ouro px-2 text-white">{pendentes}</span>
@@ -45,7 +48,7 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <div className="m-3 rounded-xl bg-bege p-3 text-xs text-suave">
+      <div className="m-3 rounded-xl border border-white/70 bg-white/55 p-3 text-xs text-suave">
         <div className="flex items-center gap-2 font-medium text-tinta">
           <span className={`h-2 w-2 rounded-full ${banco?.ia.conectada ? "bg-verde" : "bg-ouro"}`} />
           {banco?.ia.conectada ? "IA conectada" : "IA em modo demonstração"}
