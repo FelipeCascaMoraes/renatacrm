@@ -291,6 +291,7 @@ export function bancoInicial(): Banco {
     contatos: contatosPadrao(configuracoes.procedimentos),
     conversas: conversasPadrao(),
     transacoes: transacoesPadrao(),
+    agendamentos: [],
     conhecimento: conhecimentoPadrao(),
     configuracoes,
   };

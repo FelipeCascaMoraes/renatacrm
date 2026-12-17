@@ -9,8 +9,18 @@ import type { Banco, Colecao } from "./types";
 // - Sem ele → arquivo JSON local em data/db.json (apenas para testes locais).
 //   Na Vercel o sistema de arquivos é somente leitura, por isso o Firestore é obrigatório lá.
 
-const CHAVES = ["contatos", "conversas", "transacoes", "conhecimento", "configuracoes"] as const;
+const CHAVES = ["contatos", "conversas", "transacoes", "conhecimento", "configuracoes", "agendamentos"] as const;
 type Chave = (typeof CHAVES)[number];
+
+// Coleções criadas depois da primeira versão: se ainda não existem no banco, começam vazias
+// (sem isso, um banco antigo seria tratado como "vazio" e recriado do zero).
+const OPCIONAIS: Partial<Record<Chave, () => unknown>> = { agendamentos: () => [] };
+
+function completar(banco: Banco): Banco {
+  const b = banco as unknown as Record<Chave, unknown>;
+  for (const [k, padrao] of Object.entries(OPCIONAIS)) if (b[k as Chave] == null) b[k as Chave] = padrao();
+  return banco;
+}
 
 interface Driver {
   ler(): Promise<Banco>;
@@ -31,10 +41,10 @@ async function criarDriverFirestore(base64: string): Promise<Driver> {
 
   // Cada parte do banco fica num documento: crm/<chave> = { dados: ... }
   const montar = (snaps: FirebaseFirestore.DocumentSnapshot[]): Banco | null => {
-    if (snaps.some((s) => !s.exists)) return null;
+    if (snaps.some((s, i) => !s.exists && !(CHAVES[i] in OPCIONAIS))) return null;
     const banco = {} as Record<Chave, unknown>;
-    snaps.forEach((s, i) => (banco[CHAVES[i]] = s.get("dados")));
-    return banco as unknown as Banco;
+    snaps.forEach((s, i) => (banco[CHAVES[i]] = s.exists ? s.get("dados") : undefined));
+    return completar(banco as unknown as Banco);
   };
 
   const escrever = (t: FirebaseFirestore.Transaction, banco: Banco) => {
@@ -75,7 +85,7 @@ function criarDriverArquivo(): Driver {
 
   async function ler(): Promise<Banco> {
     try {
-      return JSON.parse(await fs.readFile(ARQUIVO, "utf8")) as Banco;
+      return completar(JSON.parse(await fs.readFile(ARQUIVO, "utf8")) as Banco);
     } catch {
       const banco = bancoInicial();
       await gravar(banco);
@@ -138,7 +148,7 @@ export async function resetarBanco() {
   });
 }
 
-export const COLECOES: Colecao[] = ["contatos", "conversas", "transacoes", "conhecimento"];
+export const COLECOES: Colecao[] = ["contatos", "conversas", "transacoes", "conhecimento", "agendamentos"];
 
 export function novoId(prefixo = "") {
   return prefixo + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

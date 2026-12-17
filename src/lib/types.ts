@@ -96,12 +96,29 @@ export interface Configuracoes {
   procedimentos: Procedimento[];
 }
 
+export type StatusAgendamento = "agendado" | "confirmado" | "concluido" | "cancelado";
+
+export interface Agendamento {
+  id: string;
+  contatoId?: string;
+  clienteNome: string;
+  procedimento: string;
+  data: string; // YYYY-MM-DD
+  inicio: string; // HH:MM
+  duracaoMin: number;
+  status: StatusAgendamento;
+  observacoes?: string;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
 export interface Banco {
   contatos: Contato[];
+  agendamentos: Agendamento[];
   conversas: Conversa[];
   transacoes: Transacao[];
   conhecimento: ItemConhecimento[];
   configuracoes: Configuracoes;
 }
 
-export type Colecao = "contatos" | "conversas" | "transacoes" | "conhecimento";
+export type Colecao = "contatos" | "conversas" | "transacoes" | "conhecimento" | "agendamentos";

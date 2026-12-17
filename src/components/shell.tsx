@@ -2,13 +2,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, BookOpen, LogOut, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, Users, Wallet } from "lucide-react";
+import { Bell, BookOpen, CalendarDays, LogOut, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, Users, Wallet } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { useSessao } from "@/lib/sessao";
 
 export const PAGINAS = [
   { href: "/dashboard", rotulo: "Dashboard", icone: LayoutDashboard, sub: "Visão geral dos atendimentos, do funil e do financeiro." },
   { href: "/contatos", rotulo: "Contatos", icone: Users, sub: "Todas as clientes e leads em um só lugar." },
+  { href: "/agenda", rotulo: "Agenda", icone: CalendarDays, sub: "Atendimentos por dia e horário: mês, semana ou dia." },
   { href: "/funil", rotulo: "Funil de vendas", icone: Kanban, sub: "Arraste os cards para acompanhar cada lead até o fechamento." },
   { href: "/financeiro", rotulo: "Financeiro", icone: Wallet, sub: "Receitas, despesas e valores a receber." },
   { href: "/conversas", rotulo: "Central de conversas", icone: MessagesSquare, sub: "Acompanhe o assistente virtual e entre na conversa quando fizer sentido." },
