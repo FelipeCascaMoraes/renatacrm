@@ -12,6 +12,8 @@ export interface Contato {
   tags: string[];
   observacoes?: string;
   aniversario?: string;
+  /** Número exato usado pelo WhatsApp (ex.: 5511999999999), gravado quando a cliente escreve. */
+  whatsapp?: string;
   criadoEm: string;
   atualizadoEm: string;
 }
@@ -24,6 +26,8 @@ export interface Mensagem {
   autor: AutorMensagem;
   texto: string;
   criadoEm: string;
+  /** id da mensagem no WhatsApp (wamid), quando veio ou foi enviada pela API. */
+  waId?: string;
 }
 
 export interface Conversa {

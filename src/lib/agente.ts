@@ -2,7 +2,18 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Banco, Contato, Conversa } from "./types";
 
-export const MODELO = "claude-opus-5-5";
+const MODELO_CLAUDE = "claude-opus-5-5";
+const MODELO_OPENROUTER = process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini";
+
+/** Provedor da IA: OpenRouter tem prioridade; sem chave nenhuma, modo demonstração. */
+function provedor(): "openrouter" | "claude" | null {
+  if (process.env.OPENROUTER_API_KEY) return "openrouter";
+  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return "claude";
+  return null;
+}
+
+export const iaConectada = () => provedor() !== null;
+export const modeloAtual = () => (provedor() === "claude" ? MODELO_CLAUDE : MODELO_OPENROUTER);
 
 export interface DecisaoIA {
   resposta: string;
@@ -10,7 +21,7 @@ export interface DecisaoIA {
   motivoEscalacao: string;
   etapaSugeridaId: string;
   procedimentoInteresse: string;
-  modo: "claude" | "demonstracao";
+  modo: "openrouter" | "claude" | "demonstracao";
 }
 
 const SCHEMA = {
@@ -25,10 +36,6 @@ const SCHEMA = {
     procedimentoInteresse: { type: "string", description: "Nome do procedimento de interesse, ou string vazia." },
   },
 } as const;
-
-export function temChaveAnthropic() {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-}
 
 /** Prompt estável (persona + base de conhecimento) — fica em cache entre mensagens. */
 export function montarPromptSistema(banco: Banco) {
@@ -91,7 +98,9 @@ function historico(conversa: Conversa): Anthropic.Beta.BetaMessageParam[] {
 
 export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<DecisaoIA> {
   const contato = banco.contatos.find((c) => c.id === conversa.contatoId);
-  if (!temChaveAnthropic()) return respostaDemonstracao(banco, conversa, contato);
+  const qual = provedor();
+  if (!qual) return respostaDemonstracao(banco, conversa, contato);
+  if (qual === "openrouter") return gerarRespostaOpenRouter(banco, conversa, contato);
 
   const client = new Anthropic();
   const mensagens = historico(conversa);
@@ -102,7 +111,7 @@ export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<D
   mensagens.push({ role: "system", content: contexto(contato, conversa, banco) });
 
   const r = await client.beta.messages.create({
-    model: MODELO,
+    model: MODELO_CLAUDE,
     max_tokens: 4000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -124,6 +133,44 @@ export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<D
   const texto = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   const json = JSON.parse(texto) as Omit<DecisaoIA, "modo">;
   return { ...json, modo: "claude" };
+}
+
+/** OpenRouter (API compatível com a da OpenAI), com saída em JSON validada pelo schema. */
+async function gerarRespostaOpenRouter(banco: Banco, conversa: Conversa, contato?: Contato): Promise<DecisaoIA> {
+  const mensagens = historico(conversa).map((m) => ({ role: m.role, content: m.content as string }));
+  if (!mensagens.length || mensagens[mensagens.length - 1].role !== "user") {
+    throw new Error("A última mensagem precisa ser da cliente para a IA responder.");
+  }
+
+  const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+      "Content-Type": "application/json",
+      "X-Title": "CRM Renata Cascaioli",
+    },
+    body: JSON.stringify({
+      model: MODELO_OPENROUTER,
+      temperature: 0.4,
+      max_tokens: 800,
+      response_format: { type: "json_schema", json_schema: { name: "decisao", strict: true, schema: SCHEMA } },
+      messages: [
+        { role: "system", content: montarPromptSistema(banco) },
+        ...mensagens,
+        { role: "system", content: contexto(contato, conversa, banco) },
+      ],
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const json = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`OpenRouter ${r.status}: ${json?.error?.message ?? "erro desconhecido"}`);
+
+  const texto: string = json?.choices?.[0]?.message?.content ?? "";
+  try {
+    return { ...(JSON.parse(texto) as Omit<DecisaoIA, "modo">), modo: "openrouter" };
+  } catch {
+    throw new Error("A IA devolveu uma resposta fora do formato esperado.");
+  }
 }
 
 /** Modo demonstração: funciona sem chave de API, por palavras-chave na base de conhecimento. */

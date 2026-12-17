@@ -56,7 +56,7 @@ export function Sidebar() {
           {banco?.ia.conectada ? "IA conectada" : "IA em modo demonstração"}
         </div>
         <div className="mt-1 leading-snug">
-          {banco?.ia.conectada ? `Modelo ${banco.ia.modelo}` : "Defina ANTHROPIC_API_KEY no .env.local para usar o Claude."}
+          {banco?.ia.conectada ? `Modelo ${banco.ia.modelo}` : "Defina OPENROUTER_API_KEY para ativar a IA."}
         </div>
       </div>
     </aside>

@@ -1,7 +1,8 @@
 import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
 import { gerarResposta } from "./agente";
-import type { Conversa, Mensagem } from "./types";
+import { mesmoTelefone } from "./whatsapp";
+import type { Contato, Conversa, Mensagem } from "./types";
 
 export function criarMensagem(autor: Mensagem["autor"], texto: string): Mensagem {
   return { id: novoId("m"), autor, texto, criadoEm: new Date().toISOString() };
@@ -11,7 +12,7 @@ export function criarMensagem(autor: Mensagem["autor"], texto: string): Mensagem
  * Faz a IA responder a conversa, se ela estiver com a IA e a assistente estiver ativa.
  * A chamada ao modelo acontece fora da trava de escrita do banco.
  */
-export async function responderComIA(conversaId: string): Promise<{ erro?: string; modo?: string }> {
+export async function responderComIA(conversaId: string): Promise<{ erro?: string; modo?: string; resposta?: string }> {
   const banco = await lerBanco();
   const conversa = banco.conversas.find((c) => c.id === conversaId);
   if (!conversa || conversa.status !== "ia" || !banco.configuracoes.assistente.ativo) return {};
@@ -36,9 +37,9 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
     return { erro };
   }
 
-  await alterarBanco((b) => {
+  const enviada = await alterarBanco((b) => {
     const c = b.conversas.find((x) => x.id === conversaId);
-    if (!c || c.status !== "ia") return; // a equipe pode ter assumido enquanto a IA pensava
+    if (!c || c.status !== "ia") return false; // a equipe pode ter assumido enquanto a IA pensava
     const agora = new Date().toISOString();
     c.mensagens.push(criarMensagem("ia", decisao.resposta));
     if (decisao.escalar) {
@@ -65,8 +66,51 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
       }
       contato.atualizadoEm = agora;
     }
+    return true;
   });
-  return { modo: decisao.modo };
+  return { modo: decisao.modo, resposta: enviada ? decisao.resposta : undefined };
+}
+
+/**
+ * Registra uma mensagem recebida da cliente: acha (ou cria) o contato pelo telefone
+ * e a conversa aberta dele. Retorna null se a mensagem já tinha sido registrada (waId repetido).
+ */
+export async function registrarMensagemRecebida(dados: {
+  telefone: string;
+  texto: string;
+  nome?: string;
+  origem?: Contato["origem"];
+  whatsapp?: string;
+  waId?: string;
+}): Promise<{ conversaId: string; contatoId: string } | null> {
+  return alterarBanco((b) => {
+    if (dados.waId && b.conversas.some((c) => c.mensagens.some((m) => m.waId === dados.waId))) return null;
+    const agora = new Date().toISOString();
+    let contato = b.contatos.find((c) => mesmoTelefone(c.whatsapp ?? c.telefone, dados.telefone) || mesmoTelefone(c.telefone, dados.telefone));
+    if (!contato) {
+      contato = {
+        id: novoId("c"),
+        nome: dados.nome?.trim() || dados.telefone.trim(),
+        telefone: dados.telefone.trim(),
+        origem: dados.origem ?? "WhatsApp",
+        etapaId: b.configuracoes.etapas[0]?.id ?? "novo",
+        tags: [],
+        criadoEm: agora,
+        atualizadoEm: agora,
+      };
+      b.contatos.unshift(contato);
+    }
+    if (dados.whatsapp) contato.whatsapp = dados.whatsapp;
+    let conversa = b.conversas.find((c) => c.contatoId === contato!.id && c.status !== "encerrada");
+    if (!conversa) {
+      conversa = { id: novoId("v"), contatoId: contato.id, canal: "whatsapp", status: "ia", naoLidas: 0, mensagens: [], atualizadoEm: agora };
+      b.conversas.unshift(conversa);
+    }
+    conversa.mensagens.push({ ...criarMensagem("cliente", dados.texto.trim()), ...(dados.waId ? { waId: dados.waId } : {}) });
+    conversa.naoLidas += 1;
+    conversa.atualizadoEm = agora;
+    return { conversaId: conversa.id, contatoId: contato.id };
+  });
 }
 
 export function ordenarConversas(conversas: Conversa[]) {
