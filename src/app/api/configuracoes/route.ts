@@ -1,7 +1,10 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco } from "@/lib/store";
 import type { Configuracoes } from "@/lib/types";
 
 export async function PUT(request: Request) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const corpo = (await request.json()) as Configuracoes;
   const salvo = await alterarBanco((b) => {
     const removidas = b.configuracoes.etapas.filter((e) => !corpo.etapas.some((n) => n.id === e.id));

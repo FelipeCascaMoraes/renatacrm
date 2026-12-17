@@ -2,8 +2,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, BookOpen, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, Users, Wallet } from "lucide-react";
+import { Bell, BookOpen, LogOut, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, Users, Wallet } from "lucide-react";
 import { useDados } from "@/lib/cliente";
+import { useSessao } from "@/lib/sessao";
 
 export const PAGINAS = [
   { href: "/dashboard", rotulo: "Dashboard", icone: LayoutDashboard, sub: "Visão geral dos atendimentos, do funil e do financeiro." },
@@ -64,6 +65,7 @@ export function Sidebar() {
 export function Topbar() {
   const path = usePathname();
   const { busca, setBusca, banco } = useDados();
+  const { usuario, loginAtivo, sair } = useSessao();
   const pagina = PAGINAS.find((p) => path.startsWith(p.href)) ?? PAGINAS[0];
   const alertas = banco?.conversas.filter((c) => c.status === "equipe" && c.naoLidas > 0).length ?? 0;
   return (
@@ -82,10 +84,15 @@ export function Topbar() {
       </Link>
       <div className="flex items-center gap-3">
         <div className="text-right leading-tight">
-          <div className="text-sm font-semibold text-tinta">Renata Cascaioli</div>
-          <div className="text-xs text-suave">Farmacêutica esteta</div>
+          <div className="text-sm font-semibold text-tinta">{usuario?.displayName || "Renata Cascaioli"}</div>
+          <div className="max-w-[200px] truncate text-xs text-suave">{usuario?.email ?? "Farmacêutica esteta"}</div>
         </div>
         <Image src="/brand/renata.jpg" alt="Renata Cascaioli" width={44} height={44} className="h-11 w-11 rounded-full object-cover object-top ring-2 ring-ouro/40" />
+        {loginAtivo && (
+          <button onClick={sair} className="rounded-full p-2 text-suave hover:bg-bege hover:text-ameixa" title="Sair" aria-label="Sair">
+            <LogOut size={18} />
+          </button>
+        )}
       </div>
     </header>
   );

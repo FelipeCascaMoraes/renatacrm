@@ -1,0 +1,10 @@
+rules_version = '2';
+// O CRM acessa o Firestore apenas pelo servidor (Firebase Admin), que ignora estas regras.
+// Qualquer acesso direto pelo navegador é bloqueado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,7 +1,10 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco, COLECOES, novoId } from "@/lib/store";
 import type { Colecao } from "@/lib/types";
 
 export async function POST(request: Request, { params }: { params: Promise<{ colecao: string }> }) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { colecao } = await params;
   if (!COLECOES.includes(colecao as Colecao)) return Response.json({ erro: "Coleção inválida" }, { status: 404 });
   const corpo = await request.json();

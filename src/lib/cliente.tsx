@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useSessao } from "./sessao";
 import type { Banco, Colecao } from "./types";
 
 export type BancoCliente = Banco & { ia: { conectada: boolean; modelo: string } };
@@ -21,17 +22,25 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
   const [banco, setBanco] = useState<BancoCliente | null>(null);
   const [busca, setBusca] = useState("");
   const montado = useRef(true);
+  const { usuario, token, loginAtivo } = useSessao();
+  const liberado = loginAtivo ? Boolean(usuario) : true;
+
+  // Envia o token do Firebase (quando o login está ativo) em todas as chamadas à API.
+  const cabecalhos = useCallback(async (): Promise<Record<string, string>> => {
+    const t = await token();
+    return t ? { Authorization: `Bearer ${t}` } : {};
+  }, [token]);
 
   const recarregar = useCallback(async () => {
-    const r = await fetch("/api/banco", { cache: "no-store" });
+    const r = await fetch("/api/banco", { cache: "no-store", headers: await cabecalhos() });
     if (r.ok && montado.current) setBanco(await r.json());
-  }, []);
+  }, [cabecalhos]);
 
   const api = useCallback(
     async <T,>(url: string, metodo = "POST", corpo?: unknown): Promise<T> => {
       const r = await fetch(url, {
         method: metodo,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await cabecalhos()) },
         body: corpo === undefined ? undefined : JSON.stringify(corpo),
       });
       const json = await r.json().catch(() => ({}));
@@ -39,10 +48,11 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
       if (!r.ok) throw new Error(json.erro ?? `Erro ${r.status}`);
       return json as T;
     },
-    [recarregar],
+    [recarregar, cabecalhos],
   );
 
   useEffect(() => {
+    if (!liberado) return;
     montado.current = true;
     recarregar();
     // Atualiza a cada 5s para refletir respostas da IA e novas mensagens.
@@ -51,7 +61,7 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
       montado.current = false;
       clearInterval(t);
     };
-  }, [recarregar]);
+  }, [recarregar, liberado]);
 
   const valor: Ctx = {
     banco,

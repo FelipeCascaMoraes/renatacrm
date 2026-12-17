@@ -54,7 +54,7 @@ interface MsgSim {
 }
 
 function Simulador() {
-  const { banco } = useDados();
+  const { banco, api } = useDados();
   const [msgs, setMsgs] = useState<MsgSim[]>([]);
   const [texto, setTexto] = useState("");
   const [pensando, setPensando] = useState(false);
@@ -68,9 +68,11 @@ function Simulador() {
     setTexto("");
     setPensando(true);
     try {
-      const r = await fetch("/api/ia/testar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ historico: historico.map(({ autor, texto }) => ({ autor, texto })) }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.erro);
+      const j = await api<{ resposta: string; escalar: boolean; motivoEscalacao: string; etapaSugeridaId: string; procedimentoInteresse: string; modo: string }>(
+        "/api/ia/testar",
+        "POST",
+        { historico: historico.map(({ autor, texto }) => ({ autor, texto })) },
+      );
       const etapa = banco?.configuracoes.etapas.find((x) => x.id === j.etapaSugeridaId)?.nome ?? j.etapaSugeridaId;
       const info = [j.escalar ? `⚠ Transferiria para a equipe: ${j.motivoEscalacao}` : null, `Etapa sugerida: ${etapa}`, j.procedimentoInteresse ? `Interesse: ${j.procedimentoInteresse}` : null, j.modo === "demonstracao" ? "modo demonstração" : null]
         .filter(Boolean)

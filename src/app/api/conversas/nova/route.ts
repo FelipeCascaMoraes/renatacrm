@@ -1,9 +1,12 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco, novoId } from "@/lib/store";
 import { criarMensagem, responderComIA } from "@/lib/atendimento";
 import type { Contato } from "@/lib/types";
 
 /** Simula a chegada de uma nova mensagem de WhatsApp de um número (novo ou existente). */
 export async function POST(request: Request) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { nome, telefone, texto, origem } = (await request.json()) as {
     nome?: string;
     telefone: string;

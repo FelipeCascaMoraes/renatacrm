@@ -1,3 +1,4 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco } from "@/lib/store";
 import { criarMensagem, responderComIA } from "@/lib/atendimento";
 
@@ -6,6 +7,8 @@ import { criarMensagem, responderComIA } from "@/lib/atendimento";
  * autor "equipe": mensagem enviada pela Renata/equipe (assume a conversa).
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { id } = await params;
   const { autor, texto } = (await request.json()) as { autor: "cliente" | "equipe"; texto: string };
   if (!texto?.trim() || !["cliente", "equipe"].includes(autor)) return Response.json({ erro: "Mensagem inválida" }, { status: 400 });

@@ -1,9 +1,12 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco, COLECOES } from "@/lib/store";
 import type { Colecao } from "@/lib/types";
 
 type Ctx = { params: Promise<{ colecao: string; id: string }> };
 
 export async function PATCH(request: Request, { params }: Ctx) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { colecao, id } = await params;
   if (!COLECOES.includes(colecao as Colecao)) return Response.json({ erro: "Coleção inválida" }, { status: 404 });
   const corpo = await request.json();
@@ -18,7 +21,9 @@ export async function PATCH(request: Request, { params }: Ctx) {
   return Response.json(item);
 }
 
-export async function DELETE(_request: Request, { params }: Ctx) {
+export async function DELETE(request: Request, { params }: Ctx) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { colecao, id } = await params;
   if (!COLECOES.includes(colecao as Colecao)) return Response.json({ erro: "Coleção inválida" }, { status: 404 });
   await alterarBanco((b) => {

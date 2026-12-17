@@ -1,9 +1,12 @@
+import { exigirLogin } from "@/lib/firebase-admin";
 import { alterarBanco, novoId } from "@/lib/store";
 import { criarMensagem, responderComIA } from "@/lib/atendimento";
 
 type Acao = "assumir" | "devolver" | "pausar" | "encerrar" | "reabrir" | "lida" | "aceite";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const negado = await exigirLogin(request);
+  if (negado) return negado;
   const { id } = await params;
   const { acao, valor, procedimento, formaPagamento } = (await request.json()) as {
     acao: Acao;
