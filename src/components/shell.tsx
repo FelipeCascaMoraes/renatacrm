@@ -2,7 +2,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, BookOpen, CalendarDays, LogOut, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, Users, Wallet } from "lucide-react";
+import { Bell, BookOpen, CalendarDays, LogOut, Kanban, LayoutDashboard, MessagesSquare, Search, Settings, UserRound, Users, Wallet } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { useSessao } from "@/lib/sessao";
 
@@ -15,6 +15,8 @@ export const PAGINAS = [
   { href: "/conversas", rotulo: "Central de conversas", icone: MessagesSquare, sub: "Acompanhe o assistente virtual e entre na conversa quando fizer sentido." },
   { href: "/base-conhecimento", rotulo: "Base de conhecimento", icone: BookOpen, sub: "O que a IA sabe sobre a clínica, os procedimentos e as políticas." },
   { href: "/configuracoes", rotulo: "Configurações", icone: Settings, sub: "Dados da clínica, assistente virtual, funil e procedimentos." },
+  // Fora do menu lateral: aberta pelo nome/foto no topo.
+  { href: "/perfil", rotulo: "Meu perfil", icone: UserRound, sub: "Seu nome, sua foto, seu e-mail de acesso e sua senha." },
 ];
 
 const GRUPOS = [
@@ -100,13 +102,24 @@ export function Topbar() {
         <Bell size={20} />
         {alertas > 0 && <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-ouro" />}
       </Link>
-      <div className="flex items-center gap-3">
+      <Link
+        href="/perfil"
+        title="Meu perfil"
+        className={`group -mr-2 flex items-center gap-3 rounded-full py-1 pl-4 pr-2 transition-colors hover:bg-bege ${path.startsWith("/perfil") ? "bg-bege" : ""}`}
+      >
         <div className="text-right leading-tight">
-          <div className="text-sm font-semibold text-tinta">{usuario?.displayName || "Renata Cascaioli"}</div>
+          <div className="text-sm font-semibold text-tinta group-hover:text-ameixa">{usuario?.displayName || "Renata Cascaioli"}</div>
           <div className="max-w-[200px] truncate text-xs text-suave">{usuario?.email ?? "Farmacêutica esteta"}</div>
         </div>
-        <Image src="/brand/renata.jpg" alt="Renata Cascaioli" width={44} height={44} className="h-11 w-11 rounded-full object-cover object-top ring-2 ring-ouro/40" />
-      </div>
+        {/* eslint-disable-next-line @next/next/no-img-element -- foto pode vir do Vercel Blob */}
+        <img
+          src={usuario?.photoURL || "/brand/renata.jpg"}
+          alt={usuario?.displayName || "Renata Cascaioli"}
+          width={44}
+          height={44}
+          className="h-11 w-11 rounded-full object-cover object-top ring-2 ring-ouro/40"
+        />
+      </Link>
     </header>
   );
 }

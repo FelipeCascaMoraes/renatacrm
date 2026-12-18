@@ -2,7 +2,7 @@ import { del, put } from "@vercel/blob";
 import { exigirLogin } from "@/lib/firebase-admin";
 import { novoId } from "@/lib/store";
 
-// Upload de fotos da base de conhecimento para o Vercel Blob (store público, para o
+// Upload de fotos (base de conhecimento e foto de perfil) para o Vercel Blob (store público, para o
 // WhatsApp conseguir baixar as imagens). As fotos chegam já reduzidas pelo navegador.
 
 const TIPOS = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -16,14 +16,15 @@ export async function POST(request: Request) {
   if (negado) return negado;
   if (!process.env.BLOB_READ_WRITE_TOKEN) return semBlob();
 
-  const { nome, tipo, dados } = (await request.json()) as { nome?: string; tipo?: string; dados?: string };
+  const { nome, tipo, dados, pasta } = (await request.json()) as { nome?: string; tipo?: string; dados?: string; pasta?: string };
+  const destino = pasta === "perfil" ? "perfil" : "conhecimento";
   if (!tipo || !TIPOS.has(tipo) || !dados) return Response.json({ erro: "Envie uma imagem JPG, PNG ou WEBP." }, { status: 400 });
   const bytes = Buffer.from(dados, "base64");
   if (bytes.length > MAX_BYTES) return Response.json({ erro: "Imagem muito grande (máx. 3 MB)." }, { status: 413 });
 
   const base = (nome ?? "foto").toLowerCase().normalize("NFD").replace(/[^a-z0-9.]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "foto";
   const ext = tipo === "image/png" ? "png" : tipo === "image/webp" ? "webp" : "jpg";
-  const blob = await put(`conhecimento/${novoId()}-${base.replace(/\.[a-z0-9]+$/, "")}.${ext}`, bytes, {
+  const blob = await put(`${destino}/${novoId()}-${base.replace(/\.[a-z0-9]+$/, "")}.${ext}`, bytes, {
     access: "public",
     contentType: tipo,
   });

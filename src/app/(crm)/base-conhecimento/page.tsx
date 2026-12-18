@@ -22,6 +22,7 @@ import {
 import { useDados } from "@/lib/cliente";
 import { Carregando, Modal, Vazio } from "@/components/ui";
 import { normalizar } from "@/lib/formato";
+import { prepararImagem } from "@/lib/imagem";
 import type { CategoriaConhecimento, FotoConhecimento, ItemConhecimento } from "@/lib/types";
 
 const CATEGORIAS: CategoriaConhecimento[] = ["Procedimentos", "Preços", "Políticas", "Clínica", "Perguntas frequentes"];
@@ -35,27 +36,6 @@ const ICONES: Record<CategoriaConhecimento, typeof BookOpen> = {
 };
 
 /* ---------------- Fotos: redução no navegador e envio ---------------- */
-
-const LADO_MAX = 1600;
-
-/** Reduz a imagem para no máximo 1600px e converte para JPEG (fica leve para o WhatsApp). */
-async function prepararImagem(arquivo: File): Promise<{ tipo: string; dados: string }> {
-  const bitmap = await createImageBitmap(arquivo);
-  const escala = Math.min(1, LADO_MAX / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * escala);
-  canvas.height = Math.round(bitmap.height * escala);
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const blob = await new Promise<Blob>((ok, falha) => canvas.toBlob((b) => (b ? ok(b) : falha(new Error("Falha ao converter a imagem"))), "image/jpeg", 0.85));
-  const buffer = new Uint8Array(await blob.arrayBuffer());
-  let binario = "";
-  for (let i = 0; i < buffer.length; i += 0x8000) binario += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
-  return { tipo: "image/jpeg", dados: btoa(binario) };
-}
 
 interface FotoEditavel extends FotoConhecimento {
   chave: string;

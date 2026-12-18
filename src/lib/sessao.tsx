@@ -9,6 +9,8 @@ interface Sessao {
   loginAtivo: boolean;
   token: () => Promise<string | null>;
   sair: () => Promise<void>;
+  /** Recarrega os dados do usuário (nome, foto, e-mail) depois de editar o perfil. */
+  atualizar: () => Promise<void>;
 }
 
 const SessaoCtx = createContext<Sessao | null>(null);
@@ -31,7 +33,20 @@ export function SessaoProvider({ children }: { children: React.ReactNode }) {
     const auth = authCliente();
     if (auth) await signOut(auth);
   }, []);
-  const valor = useMemo<Sessao>(() => ({ usuario, loginAtivo, token, sair }), [usuario, token, sair]);
+  // O Firebase altera o mesmo objeto User ao editar o perfil; o contador força a nova renderização.
+  const [revisao, setRevisao] = useState(0);
+  const atualizar = useCallback(async () => {
+    const atual = authCliente()?.currentUser;
+    if (!atual) return;
+    await atual.reload();
+    setUsuario(authCliente()?.currentUser ?? null);
+    setRevisao((r) => r + 1);
+  }, []);
+  const valor = useMemo<Sessao>(
+    () => ({ usuario, loginAtivo, token, sair, atualizar }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [usuario, token, sair, atualizar, revisao],
+  );
   return <SessaoCtx.Provider value={valor}>{children}</SessaoCtx.Provider>;
 }
 
