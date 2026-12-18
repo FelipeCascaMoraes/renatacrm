@@ -21,19 +21,21 @@ export interface DecisaoIA {
   motivoEscalacao: string;
   etapaSugeridaId: string;
   procedimentoInteresse: string;
+  nomeCliente: string;
   modo: "openrouter" | "claude" | "demonstracao";
 }
 
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse"],
+  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente"],
   properties: {
     resposta: { type: "string", description: "Mensagem a ser enviada no WhatsApp para a cliente." },
     escalar: { type: "boolean", description: "true quando a conversa precisa da Renata/equipe humana." },
     motivoEscalacao: { type: "string", description: "Motivo curto da transferência, ou string vazia." },
     etapaSugeridaId: { type: "string", description: "id da etapa do funil que melhor descreve o lead agora." },
     procedimentoInteresse: { type: "string", description: "Nome do procedimento de interesse, ou string vazia." },
+    nomeCliente: { type: "string", description: "Nome que a cliente informou nesta conversa, ou string vazia." },
   },
 } as const;
 
@@ -59,7 +61,18 @@ Seu objetivo é tirar dúvidas com base apenas nas informações abaixo e conduz
 Regras:
 - Use somente a base de conhecimento e a tabela de procedimentos. Se a informação não estiver aqui, diga que vai confirmar com a Renata e marque escalar = true.
 - Nunca faça diagnóstico, nunca prometa resultado e nunca indique medicamentos.
-- Não confirme horários na agenda: pergunte o melhor dia e período e diga que a Renata confirma em seguida.
+- Não confirme horários na agenda: você não tem acesso à agenda. Colete o dia e o período e diga que a Renata confirma.
+- Faça no máximo uma pergunta por mensagem. Não repita perguntas já respondidas no histórico.
+- Use a data e a hora atuais (informadas no fim) para entender "hoje", "amanhã", "sábado que vem" etc. Sempre escreva a data por extenso ao confirmar (ex.: "sábado, 19/12"). Não aceite dias ou horários fora do horário de atendimento; sugira o dia de atendimento mais próximo.
+- Se a cliente escrever fora do horário de atendimento, responda normalmente e avise com gentileza que a Renata retorna no próximo horário de atendimento.
+
+Fluxo de atendimento (siga a ordem, pulando o que a cliente já informou):
+1. Acolhida: na primeira mensagem, cumprimente, apresente-se pelo nome e pergunte como pode ajudar.
+2. Nome: se o nome da cliente não for conhecido, pergunte de forma natural. Quando ela disser, preencha nomeCliente.
+3. Interesse: entenda o que ela procura (procedimento ou objetivo, ex.: manchas, sobrancelhas falhadas). Se fizer sentido, pergunte se já fez o procedimento antes.
+4. Explicação: explique em poucas palavras o procedimento indicado na base, informe o valor "a partir de" e convide para a avaliação gratuita.
+5. Agendamento: pergunte o melhor dia; depois, o período (manhã ou tarde).
+6. Fechamento: quando tiver procedimento, dia e período, envie um resumo ("Anotei: avaliação de X, sábado 19/12, de manhã") e diga que a Renata confirma o horário exato em seguida. Nesse momento marque escalar = true, etapaSugeridaId = "avaliacao-agendada" e motivoEscalacao = "Agendamento: <procedimento>, <dia e data>, <período>".
 - Marque escalar = true quando a cliente pedir para falar com a Renata ou uma pessoa, relatar reação, dor, alergia ou problema após procedimento, fizer reclamação, pedir reembolso ou cancelamento, ou quando você não tiver segurança na resposta. Palavras de alerta: ${assistente.palavrasEscalacao.join(", ")}.
 - Quando escalar, a resposta deve avisar com gentileza que a Renata vai continuar o atendimento.
 ${assistente.instrucoesExtras ? `- ${assistente.instrucoesExtras}` : ""}
@@ -74,9 +87,25 @@ Base de conhecimento:
 ${base}`;
 }
 
+/** Data e hora atuais no fuso da clínica, por extenso. */
+function agoraPorExtenso() {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date());
+}
+
+/** Nome "de verdade"? (contatos criados pelo WhatsApp podem ter só o telefone como nome) */
+const nomeConhecido = (nome?: string) => Boolean(nome && /[a-zà-ú]/i.test(nome) && !/^\+?[\d\s()-]+$/.test(nome));
+
 function contexto(contato: Contato | undefined, conversa: Conversa, banco: Banco) {
   const etapa = banco.configuracoes.etapas.find((e) => e.id === contato?.etapaId);
-  return `Dados do lead: nome ${contato?.nome ?? "desconhecido"}; etapa atual ${etapa?.id ?? "novo"}; procedimento de interesse ${
+  return `Agora: ${agoraPorExtenso()} (horário de Brasília). Dados do lead: nome ${nomeConhecido(contato?.nome) ? contato!.nome : "desconhecido (pergunte)"}; etapa atual ${etapa?.id ?? "novo"}; procedimento de interesse ${
     contato?.procedimentoInteresse || "não informado"
   }. Conversa ${conversa.mensagens.filter((m) => m.autor === "cliente").length <= 1 ? "nova" : "em andamento"}.`;
 }
@@ -127,6 +156,7 @@ export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<D
       motivoEscalacao: "A IA não pôde responder a esta mensagem.",
       etapaSugeridaId: contato?.etapaId ?? "novo",
       procedimentoInteresse: contato?.procedimentoInteresse ?? "",
+      nomeCliente: "",
       modo: "claude",
     };
   }
@@ -199,6 +229,7 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
       motivoEscalacao: `Mensagem com palavra de alerta: "${alerta}".`,
       etapaSugeridaId: etapaAtual,
       procedimentoInteresse: contato?.procedimentoInteresse ?? "",
+      nomeCliente: "",
       modo: "demonstracao",
     };
   }
@@ -227,6 +258,7 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
     motivoEscalacao: "",
     etapaSugeridaId: etapa,
     procedimentoInteresse: proc?.nome ?? contato?.procedimentoInteresse ?? "",
+    nomeCliente: "",
     modo: "demonstracao",
   };
 }

@@ -59,6 +59,9 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
       if (sugerida > atual && etapas[sugerida]?.tipo === "aberta" && etapas[atual]?.tipo === "aberta") {
         contato.etapaId = etapas[sugerida].id;
       }
+      if (decisao.nomeCliente?.trim() && /^\+?[\d\s()-]+$/.test(contato.nome)) {
+        contato.nome = decisao.nomeCliente.trim();
+      }
       if (decisao.procedimentoInteresse && !contato.procedimentoInteresse) {
         const proc = b.configuracoes.procedimentos.find((p) => p.nome === decisao.procedimentoInteresse);
         contato.procedimentoInteresse = decisao.procedimentoInteresse;
