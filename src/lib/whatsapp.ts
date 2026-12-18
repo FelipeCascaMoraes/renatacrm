@@ -127,6 +127,22 @@ export function mostrarDigitando(para: string, ms: number) {
   })();
 }
 
+/**
+ * Marca mensagens da cliente como lidas (as setinhas ficam azuis para ela).
+ * Ignora falhas: é só um detalhe visual.
+ */
+export async function marcarComoLidas(mensagens: Array<{ jid: string; waId: string }>) {
+  const lista = mensagens.filter((m) => m.waId && m.jid);
+  if (!whatsappConfigurado() || !lista.length) return;
+  try {
+    await evolution(`/chat/markMessageAsRead/${encodeURIComponent(instanciaWhatsApp())}`, "POST", {
+      readMessages: lista.map((m) => ({ remoteJid: m.jid, fromMe: false, id: m.waId })),
+    });
+  } catch (e) {
+    console.warn("[WhatsApp] falha ao marcar como lida:", e instanceof Error ? e.message : e);
+  }
+}
+
 /** Volta a instância para indisponível (o celular da clínica volta a receber notificações). */
 export async function ficarIndisponivel() {
   if (!whatsappConfigurado()) return;
@@ -229,6 +245,7 @@ export function instanciaDoPayload(payload: unknown) {
 export interface MensagemRecebida {
   waId: string; // id da mensagem no WhatsApp, usado para não processar duas vezes
   de: string; // número da cliente, ex.: 5511999999999
+  jid: string; // chat da mensagem como o WhatsApp informa (pode ser @lid), usado para marcar como lida
   nome?: string;
   texto: string;
   /** true quando foi enviada pelo próprio WhatsApp da clínica (celular, WhatsApp Web ou pela API). */
@@ -303,6 +320,7 @@ export function extrairMensagens(payload: unknown): MensagemRecebida[] {
     saida.push({
       waId: String(key.id ?? ""),
       de,
+      jid: typeof key.remoteJid === "string" ? key.remoteJid : `${de}@s.whatsapp.net`,
       nome: daClinica ? undefined : typeof d.pushName === "string" ? d.pushName : undefined,
       texto,
       daClinica,

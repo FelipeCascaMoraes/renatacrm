@@ -15,6 +15,7 @@ import {
   ficarIndisponivel,
   instanciaDoPayload,
   instanciaWhatsApp,
+  marcarComoLidas,
   mostrarDigitando,
   nomeEvento,
   tokenWebhookValido,
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
  */
 async function processar(mensagens: MensagemRecebida[]) {
   const ultimas = new Map<string, { mensagemId: string; de: string }>(); // por conversa
+  const recebidas = new Map<string, Array<{ jid: string; waId: string }>>(); // por conversa, para marcar como lidas
   for (const m of mensagens) {
     try {
       if (m.daClinica) {
@@ -63,13 +65,22 @@ async function processar(mensagens: MensagemRecebida[]) {
         continue;
       }
       const r = await registrarMensagemRecebida({ telefone: `+${m.de}`, texto: m.texto, nome: m.nome, whatsapp: m.de, waId: m.waId });
-      if (r) ultimas.set(r.conversaId, { mensagemId: r.mensagemId, de: m.de }); // null = mensagem repetida
+      if (!r) continue; // mensagem repetida
+      ultimas.set(r.conversaId, { mensagemId: r.mensagemId, de: m.de });
+      recebidas.set(r.conversaId, [...(recebidas.get(r.conversaId) ?? []), { jid: m.jid, waId: m.waId }]);
     } catch (e) {
       console.error("[WhatsApp] falha ao registrar mensagem:", e);
     }
   }
   if (!ultimas.size) return;
-  const espera = esperaResposta(await lerBanco());
+  const banco = await lerBanco();
+  const espera = esperaResposta(banco);
+  // Conversa com a IA: a cliente vê as setinhas azuis na hora (e depois o "digitando…").
+  // Com a equipe, fica sem ler, para a Renata ver no celular.
+  if (banco.configuracoes.assistente.ativo) {
+    const comIA = [...recebidas].filter(([id]) => banco.conversas.find((c) => c.id === id)?.status === "ia").flatMap(([, l]) => l);
+    await marcarComoLidas(comIA);
+  }
   await Promise.all([...ultimas].map(([conversaId, u]) => responderDepoisDaEspera(conversaId, u.mensagemId, u.de, espera)));
 }
 
