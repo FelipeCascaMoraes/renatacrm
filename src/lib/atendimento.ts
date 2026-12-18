@@ -2,7 +2,7 @@ import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
 import { gerarResposta } from "./agente";
 import { enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
-import { dataPorExtenso, proximosHorarios, verificarHorario } from "./disponibilidade";
+import { dataPorExtenso, paraMinutos, proximosHorarios, verificarHorario } from "./disponibilidade";
 import type { MotivoIndisponivel } from "./disponibilidade";
 import type { Banco, Contato, Conversa, Mensagem } from "./types";
 
@@ -103,7 +103,7 @@ const MOTIVOS: Record<MotivoIndisponivel, string> = {
   longe: "Ainda não abrimos a agenda para essa data",
   fechado: "Nesse dia a clínica não atende",
   "fora-do-expediente": "Esse horário fica fora do nosso horário de atendimento",
-  ocupado: "Poxa, esse horário acabou de ser preenchido",
+  ocupado: "Esse horário já está marcado",
 };
 
 const horaFalada = (hhmm: string) => (hhmm.endsWith(":00") ? `${Number(hhmm.slice(0, 2))}h` : hhmm.replace(":", "h"));
@@ -150,10 +150,16 @@ export function marcarAvaliacao(
   const mesmoDia = dias.find((d) => d.data === data);
   const alvo = mesmoDia ?? dias.find((d) => d.data > data) ?? dias[0];
   if (!alvo) return { ok: false, resposta: `${MOTIVOS[motivo]} e a agenda dos próximos dias está cheia. Vou pedir para a Renata ver um encaixe para você, tá?` };
-  const opcoes = alvo.horarios.length <= 3 ? alvo.horarios : [alvo.horarios[0], alvo.horarios[Math.floor(alvo.horarios.length / 2)], alvo.horarios[alvo.horarios.length - 1]];
+  // Os 3 horários livres mais perto do horário que a cliente pediu, em ordem.
+  const pedido = /^\d\d:\d\d$/.test(inicio) ? paraMinutos(inicio) : 0;
+  const opcoes = [...alvo.horarios]
+    .sort((x, y) => Math.abs(paraMinutos(x) - pedido) - Math.abs(paraMinutos(y) - pedido))
+    .slice(0, 3)
+    .sort();
   const lista = opcoes.map(horaFalada).join(", ").replace(/, ([^,]*)$/, " ou $1");
-  const quando = mesmoDia ? "Nesse dia ainda tenho" : `O próximo dia com horário livre é ${dataPorExtenso(alvo.data)}:`;
-  return { ok: false, resposta: `${MOTIVOS[motivo]} 😕 ${quando} ${lista}. Algum desses fica bom para você?` };
+  const quando = mesmoDia ? "Nesse dia tenho livre" : `O próximo dia com horário livre é ${dataPorExtenso(alvo.data)}:`;
+  const fimFrase = motivo === "ocupado" && !mesmoDia ? ", esse dia já está todo marcado" : "";
+  return { ok: false, resposta: `${MOTIVOS[motivo]}${fimFrase} 😕 ${quando} ${lista}. Algum desses fica bom para você?` };
 }
 
 /**

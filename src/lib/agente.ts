@@ -48,17 +48,22 @@ const SCHEMA = {
 /** Prompt estável (persona + base de conhecimento) — fica em cache entre mensagens. */
 export function montarPromptSistema(banco: Banco) {
   const { clinica, assistente, etapas, procedimentos } = banco.configuracoes;
+  const comAgendaIA = Boolean(banco.configuracoes.agenda?.iaAgenda);
+  const limpar = (t: string) => (comAgendaIA ? semRegrasAntigasDeAgenda(t) : t);
   const base = banco.conhecimento
     .filter((k) => k.ativo)
-    .map((k) => `### ${k.titulo} (${k.categoria})\n${k.conteudo}`)
+    .map((k) => `### ${k.titulo} (${k.categoria})\n${limpar(k.conteudo)}`)
     .join("\n\n");
+  const instrucoesExtras = limpar(assistente.instrucoesExtras ?? "");
   const tabela = procedimentos.map((p) => `- ${p.nome} (${p.categoria}): a partir de R$ ${p.preco}, ~${p.duracaoMin} min`).join("\n");
   const listaEtapas = etapas.map((e) => `- ${e.id}: ${e.nome}`).join("\n");
   const agenda = banco.configuracoes.agenda;
   const comAgenda = agenda?.iaAgenda;
   const regraAgenda = comAgenda
-    ? `- Você tem acesso à agenda: os horários livres para avaliação (${agenda.duracaoAvaliacaoMin} min) estão no contexto, no fim. Ofereça só horários dessa lista; nunca invente horários nem diga que não tem acesso à agenda. Um trecho "08:00 às 11:30" quer dizer que a avaliação pode começar em qualquer horário de ${agenda.intervaloMin} em ${agenda.intervaloMin} minutos dentro dele.
-- Se o dia pedido estiver lotado ou fechado, diga isso e ofereça o dia livre mais próximo.
+    ? `- AGENDA: você tem acesso à agenda da Renata e é você quem marca a avaliação, na hora, sem pedir autorização à Renata ou à equipe. Nunca diga que vai verificar com a Renata, que ela confirma o horário depois, que vai consultar a agenda ou que não tem acesso à agenda. Conduza a conversa até a cliente escolher um horário e marque.
+- Os horários livres para avaliação (${agenda.duracaoAvaliacaoMin} min) estão no contexto, no fim, já descontados os atendimentos e os compromissos da Renata. Ofereça só horários dessa lista. Um trecho "08:00 às 11:30" quer dizer que a avaliação pode começar em qualquer horário de ${agenda.intervaloMin} em ${agenda.intervaloMin} minutos dentro dele.
+- Se a cliente pedir um horário que não está na lista (dentro do horário de atendimento), responda que esse horário já está marcado e sugira os horários livres mais próximos (no mesmo dia, se houver; senão, no próximo dia livre). Nunca explique por que está ocupado nem fale de compromissos da Renata.
+- Se o dia pedido estiver lotado, diga que esse dia já está todo marcado e ofereça o dia livre mais próximo. Se a clínica não atende nesse dia, diga isso e ofereça o dia de atendimento mais próximo.
 - Para remarcar ou cancelar uma avaliação já marcada, não marque outra: avise que a Renata vai ajudar e marque escalar = true.`
     : "- Não confirme horários na agenda: você não tem acesso à agenda. Colete o dia e o período e diga que a Renata confirma.";
   const passosAgenda = comAgenda
@@ -100,7 +105,7 @@ Fluxo de atendimento (siga a ordem, pulando o que a cliente já informou):
 ${passosAgenda}
 - Marque escalar = true quando a cliente pedir para falar com a Renata ou uma pessoa, relatar reação, dor, alergia ou problema após procedimento, fizer reclamação, pedir reembolso ou cancelamento, ou quando você não tiver segurança na resposta. Palavras de alerta: ${assistente.palavrasEscalacao.join(", ")}.
 - Quando escalar, a resposta deve avisar com gentileza que a Renata vai continuar o atendimento.
-${assistente.instrucoesExtras ? `- ${assistente.instrucoesExtras}` : ""}${comAgenda ? "\n- As regras de agenda acima valem mesmo que alguma instrução adicional diga o contrário." : ""}
+${instrucoesExtras ? `- ${instrucoesExtras}` : ""}${comAgenda ? "\n- As regras de AGENDA acima valem mesmo que alguma instrução adicional ou a base de conhecimento diga o contrário." : ""}
 
 Etapas do funil (escolha o id mais adequado para etapaSugeridaId; avance só quando houver sinal claro, e nunca use etapas de ganho ou perda por conta própria):
 ${listaEtapas}
@@ -110,6 +115,19 @@ ${tabela}
 
 Base de conhecimento:
 ${base}`;
+}
+
+/**
+ * Tira frases do tempo em que a IA não marcava horários ("não confirme horários",
+ * "a Renata confirma", "perguntar o melhor dia/período"), que contradizem o acesso à agenda.
+ */
+export function semRegrasAntigasDeAgenda(texto: string) {
+  const antiga = /n[ãa]o confirm\w* hor[áa]rio|renata confirma|confirma(r|mos)? o hor[áa]rio|dia\s*\/\s*per[íi]odo|n[ãa]o (tenho|tem) acesso [àa] agenda/i;
+  return texto
+    .split(/(?<=[.!?])\s+/)
+    .filter((frase) => !antiga.test(frase))
+    .join(" ")
+    .trim();
 }
 
 /** Data e hora atuais no fuso da clínica, por extenso. */
@@ -144,6 +162,8 @@ function contextoAgenda(contato: Contato | undefined, banco: Banco) {
         .map((a) => `${a.procedimento} em ${dataPorExtenso(a.data)} às ${a.inicio} (${a.status})`)
     : [];
   return `
+
+Lembrete: você tem acesso à agenda e marca a avaliação sozinha. Se alguma mensagem antiga desta conversa disse que você não tinha acesso à agenda ou que a Renata confirmaria o horário, isso mudou: agora você mesma marca.
 
 Agendamentos futuros desta cliente: ${marcados.length ? marcados.join("; ") : "nenhum"}.
 

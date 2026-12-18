@@ -91,7 +91,7 @@ function conhecimentoPadrao(): ItemConhecimento[] {
       titulo: "Avaliação gratuita",
       categoria: "Políticas",
       conteudo:
-        "A avaliação é gratuita e sem compromisso. Nela a Renata analisa a pele ou as sobrancelhas e indica o melhor protocolo. Para agendar, perguntar nome, procedimento de interesse e melhor dia/período.",
+        "A avaliação é gratuita e sem compromisso. Nela a Renata analisa a pele ou as sobrancelhas e indica o melhor protocolo. Para agendar, perguntar nome e procedimento de interesse e oferecer os horários livres da agenda.",
       ativo: true,
       atualizadoEm: t,
     },

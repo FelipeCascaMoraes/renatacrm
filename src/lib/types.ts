@@ -129,8 +129,12 @@ export interface ConfigAgenda {
 
 export type StatusAgendamento = "agendado" | "confirmado" | "concluido" | "cancelado";
 
+/** "bloqueio": compromisso da Renata (fora da clínica, pessoal etc.); ocupa a agenda sem cliente. */
+export type TipoAgendamento = "atendimento" | "bloqueio";
+
 export interface Agendamento {
   id: string;
+  tipo?: TipoAgendamento;
   contatoId?: string;
   clienteNome: string;
   procedimento: string;

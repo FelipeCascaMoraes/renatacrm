@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Clock, Plus, Trash2 } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { Carregando, Modal, Vazio } from "@/components/ui";
 import { hojeISO, normalizar } from "@/lib/formato";
-import type { Agendamento, StatusAgendamento } from "@/lib/types";
+import type { Agendamento, StatusAgendamento, TipoAgendamento } from "@/lib/types";
 
 /* ---------------- Datas (sempre no fuso local, como texto YYYY-MM-DD) ---------------- */
 
@@ -60,6 +60,7 @@ function AgendamentoForm({
 }) {
   const { banco, criar, atualizar, excluir } = useDados();
   const [f, setF] = useState({
+    tipo: agendamento?.tipo ?? ("atendimento" as TipoAgendamento),
     clienteNome: agendamento?.clienteNome ?? "",
     procedimento: agendamento?.procedimento ?? "",
     data: agendamento?.data ?? sugestao?.data ?? hojeISO(),
@@ -91,14 +92,23 @@ function AgendamentoForm({
       fim(a) > ini,
   );
 
+  const bloqueio = f.tipo === "bloqueio";
+  // Dia inteiro = todo o expediente configurado para aquele dia da semana.
+  const expediente = (() => {
+    const h = banco.configuracoes.agenda?.semana[paraData(f.data || hojeISO()).getDay()];
+    return h?.aberto ? { inicio: h.inicio, duracao: minutos(h.fim) - minutos(h.inicio) } : { inicio: hhmm(ABERTURA), duracao: FECHAMENTO - ABERTURA };
+  })();
+  const diaInteiro = bloqueio && f.inicio === expediente.inicio && Number(f.duracaoMin) === expediente.duracao;
+
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
-    if (!f.clienteNome.trim() || !f.data || !f.inicio) return setErro("Informe cliente, data e horário.");
-    const contato = banco!.contatos.find((c) => normalizar(c.nome) === normalizar(f.clienteNome.trim()));
+    if (!f.clienteNome.trim() || !f.data || !f.inicio) return setErro(bloqueio ? "Informe a descrição, a data e o horário." : "Informe cliente, data e horário.");
+    const contato = bloqueio ? undefined : banco!.contatos.find((c) => normalizar(c.nome) === normalizar(f.clienteNome.trim()));
     const dados = {
       ...f,
       clienteNome: f.clienteNome.trim(),
-      procedimento: f.procedimento.trim(),
+      procedimento: bloqueio ? "" : f.procedimento.trim(),
+      status: bloqueio ? ("confirmado" as StatusAgendamento) : f.status,
       duracaoMin: Number(f.duracaoMin) || 30,
       contatoId: contato?.id,
     };
@@ -114,23 +124,45 @@ function AgendamentoForm({
   }
 
   async function remover() {
-    if (!agendamento || !confirm(`Excluir o agendamento de ${agendamento.clienteNome}?`)) return;
+    if (!agendamento || !confirm(bloqueio ? `Excluir o compromisso "${agendamento.clienteNome}"?` : `Excluir o agendamento de ${agendamento.clienteNome}?`)) return;
     await excluir("agendamentos", agendamento.id);
     onSalvo();
   }
 
   return (
     <form onSubmit={salvar} className="grid grid-cols-2 gap-4">
+      <div className="col-span-2 flex rounded-full bg-bege p-0.5 text-sm">
+        {([["atendimento", "Atendimento"], ["bloqueio", "Compromisso da Renata"]] as const).map(([t, rotulo]) => (
+          <button
+            type="button"
+            key={t}
+            onClick={() => setF((x) => ({ ...x, tipo: t }))}
+            className={`flex-1 rounded-full px-3 py-1.5 ${f.tipo === t ? "bg-white font-medium text-tinta shadow-sm" : "text-suave"}`}
+          >
+            {rotulo}
+          </button>
+        ))}
+      </div>
+      {bloqueio ? (
+        <div className="col-span-2">
+          <label className="rotulo">Descrição *</label>
+          <input className="campo" value={f.clienteNome} onChange={set("clienteNome")} autoFocus placeholder="Ex.: Curso fora da clínica, médico, viagem" />
+          <p className="mt-1 text-xs text-mudo">Bloqueia o horário: a IA não oferece nem marca nada nele e só diz à cliente que o horário já está marcado.</p>
+        </div>
+      ) : (
       <div className="col-span-2">
         <label className="rotulo">Cliente *</label>
         <input className="campo" list="agenda-clientes" value={f.clienteNome} onChange={set("clienteNome")} autoFocus placeholder="Nome da cliente" />
         <datalist id="agenda-clientes">{banco.contatos.map((c) => <option key={c.id} value={c.nome} />)}</datalist>
       </div>
+      )}
+      {!bloqueio && (
       <div className="col-span-2">
         <label className="rotulo">Procedimento</label>
         <input className="campo" list="agenda-procs" value={f.procedimento} onChange={escolherProcedimento} placeholder="Ex.: Limpeza de pele" />
         <datalist id="agenda-procs">{banco.configuracoes.procedimentos.map((p) => <option key={p.id} value={p.nome} />)}</datalist>
       </div>
+      )}
       <div>
         <label className="rotulo">Data *</label>
         <input className="campo" type="date" value={f.data} onChange={set("data")} />
@@ -145,6 +177,20 @@ function AgendamentoForm({
           <input className="campo" type="number" min={5} step={5} value={f.duracaoMin} onChange={set("duracaoMin")} />
         </div>
       </div>
+      {bloqueio && (
+        <label className="col-span-2 -mt-2 flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-ameixa"
+            checked={diaInteiro}
+            onChange={(e) =>
+              setF((x) => (e.target.checked ? { ...x, inicio: expediente.inicio, duracaoMin: String(expediente.duracao) } : { ...x, inicio: "09:00", duracaoMin: "60" }))
+            }
+          />
+          Dia inteiro (todo o expediente)
+        </label>
+      )}
+      {!bloqueio && (
       <div className="col-span-2">
         <label className="rotulo">Situação</label>
         <div className="flex flex-wrap gap-2">
@@ -165,6 +211,7 @@ function AgendamentoForm({
           ))}
         </div>
       </div>
+      )}
       <div className="col-span-2">
         <label className="rotulo">Observações</label>
         <textarea className="campo min-h-[72px]" value={f.observacoes} onChange={set("observacoes")} />
@@ -183,7 +230,7 @@ function AgendamentoForm({
         ) : (
           <span />
         )}
-        <button className="btn-primario" disabled={salvando}>{agendamento ? "Salvar alterações" : "Agendar"}</button>
+        <button className="btn-primario" disabled={salvando}>{agendamento ? "Salvar alterações" : bloqueio ? "Bloquear horário" : "Agendar"}</button>
       </div>
     </form>
   );
@@ -191,8 +238,10 @@ function AgendamentoForm({
 
 /* ---------------- Cartão do evento ---------------- */
 
+const ESTILO_BLOQUEIO = { rotulo: "Compromisso", cor: "#5F5B55", fundo: "#ECE8E1" };
+
 function Evento({ a, compacto, onClick }: { a: Agendamento; compacto?: boolean; onClick: () => void }) {
-  const s = STATUS[a.status];
+  const s = a.tipo === "bloqueio" && a.status !== "cancelado" ? ESTILO_BLOQUEIO : STATUS[a.status];
   return (
     <button
       onClick={(e) => {
