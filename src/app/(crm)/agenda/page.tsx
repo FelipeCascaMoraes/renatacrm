@@ -518,7 +518,7 @@ function ResumoDia({ iso, lista, onAbrir, onNovo }: { iso: string; lista: Agenda
 
 export default function Agenda() {
   const { banco, busca } = useDados();
-  const [visao, setVisao] = useState<Visao>("mes");
+  const [visao, setVisao] = useState<Visao>("semana");
   const [ref0, setRef] = useState(hojeISO);
   const [status, setStatus] = useState<"" | StatusAgendamento>("");
   const [mostrarCancelados, setMostrarCancelados] = useState(false);
