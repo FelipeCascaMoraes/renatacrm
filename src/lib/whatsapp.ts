@@ -95,3 +95,31 @@ export function extrairMensagens(payload: unknown): MensagemRecebida[] {
   }
   return saida;
 }
+
+export interface StatusEntrega {
+  waId: string;
+  status: string; // sent | delivered | read | failed
+  para: string;
+  erro?: string;
+}
+
+/** Extrai os avisos de entrega (enviada, entregue, lida, falhou) do payload do webhook. */
+export function extrairStatus(payload: unknown): StatusEntrega[] {
+  const saida: StatusEntrega[] = [];
+  const p = payload as {
+    entry?: { changes?: { field?: string; value?: { statuses?: Record<string, unknown>[] } }[] }[];
+  };
+  for (const entry of p.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field !== "messages") continue;
+      for (const st of change.value?.statuses ?? []) {
+        const erros = (st.errors as { code?: number; title?: string; message?: string; error_data?: { details?: string } }[] | undefined) ?? [];
+        const erro = erros
+          .map((e) => [e.code ? `#${e.code}` : "", e.title || e.message, e.error_data?.details].filter(Boolean).join(" "))
+          .join("; ");
+        saida.push({ waId: String(st.id ?? ""), status: String(st.status ?? ""), para: String(st.recipient_id ?? ""), erro: erro || undefined });
+      }
+    }
+  }
+  return saida;
+}

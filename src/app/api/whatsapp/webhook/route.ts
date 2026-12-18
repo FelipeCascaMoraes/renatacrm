@@ -1,7 +1,8 @@
 import { after } from "next/server";
 import { alterarBanco } from "@/lib/store";
 import { criarMensagem, registrarMensagemRecebida, responderComIA } from "@/lib/atendimento";
-import { assinaturaValida, enviarTextoWhatsApp, extrairMensagens, whatsappConfigurado } from "@/lib/whatsapp";
+import { assinaturaValida, enviarTextoWhatsApp, extrairMensagens, extrairStatus, mesmoTelefone, whatsappConfigurado } from "@/lib/whatsapp";
+import type { StatusEntrega } from "@/lib/whatsapp";
 
 // Webhook da API oficial do WhatsApp (Meta). Não exige login: a Meta chama direto.
 export const maxDuration = 60;
@@ -34,6 +35,8 @@ export async function POST(request: Request) {
 
   const mensagens = extrairMensagens(payload);
   if (mensagens.length) after(() => processar(mensagens));
+  const status = extrairStatus(payload);
+  if (status.length) after(() => registrarStatus(status));
   return new Response("ok", { status: 200 });
 }
 
@@ -56,6 +59,26 @@ async function processar(mensagens: ReturnType<typeof extrairMensagens>) {
       }
     } catch (e) {
       console.error("[WhatsApp] falha ao processar mensagem:", e);
+    }
+  }
+}
+
+/** Avisos de entrega da Meta. Falhas viram mensagem de sistema na conversa da cliente. */
+async function registrarStatus(lista: StatusEntrega[]) {
+  for (const st of lista) {
+    console.log(`[WhatsApp] status ${st.status} para ${st.para}${st.erro ? ` — ${st.erro}` : ""}`);
+    if (st.status !== "failed") continue;
+    try {
+      await alterarBanco((b) => {
+        const contato = b.contatos.find((c) => mesmoTelefone(c.whatsapp ?? c.telefone, st.para));
+        const conversa = contato && b.conversas.find((c) => c.contatoId === contato.id && c.status !== "encerrada");
+        if (!conversa) return;
+        conversa.mensagens.push(criarMensagem("sistema", `Mensagem não entregue no WhatsApp: ${st.erro ?? "motivo não informado pela Meta"}.`));
+        conversa.naoLidas += 1;
+        conversa.atualizadoEm = new Date().toISOString();
+      });
+    } catch (e) {
+      console.error("[WhatsApp] falha ao registrar status:", e);
     }
   }
 }
