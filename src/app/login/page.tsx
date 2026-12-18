@@ -3,7 +3,7 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/auth";
-import { Eye, EyeOff, LogIn } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { authCliente } from "@/lib/firebase-client";
 import { useSessao } from "@/lib/sessao";
 
@@ -62,47 +62,76 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen">
-      <div className="relative hidden w-[46%] overflow-hidden bg-ameixa lg:block">
-        <Image src="/brand/renata.jpg" alt="Renata Cascaioli" fill className="object-cover object-top opacity-80" priority sizes="46vw" />
-        <div className="absolute inset-0 bg-gradient-to-t from-ameixa-esc via-ameixa/30 to-transparent" />
-        <div className="absolute bottom-0 p-12 text-white">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-ouro-claro">Estética e Sobrancelhas · Jundiaí</p>
-          <h2 className="mt-3 font-serif text-4xl leading-tight">Beleza com verdade, atendimento com cuidado.</h2>
+    <div className="flex min-h-screen bg-white">
+      {/* Painel da marca */}
+      <aside className="relative hidden w-[48%] flex-col justify-between overflow-hidden bg-gradient-to-br from-ameixa-esc via-ameixa to-[#5a3a5c] p-14 text-white lg:flex">
+        <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-ouro/15 blur-3xl" />
+        <span aria-hidden className="pointer-events-none absolute -bottom-24 -right-4 select-none font-serif text-[22rem] leading-none text-white/[0.05]">
+          RC
+        </span>
+
+        <div className="relative">
+          <span className="block h-px w-10 bg-ouro-claro" />
+          <p className="mt-6 font-serif text-lg uppercase tracking-[0.25em]">Renata Cascaioli</p>
+          <p className="mt-2 text-[11px] font-medium uppercase tracking-[0.25em] text-white/60">Estética &amp; Sobrancelhas · Jundiaí</p>
         </div>
-      </div>
 
-      <div className="flex flex-1 items-center justify-center p-6">
-        <form onSubmit={entrar} className="w-full max-w-sm">
-          <Image src="/brand/logo-recortado.png" alt="Renata Cascaioli – Estética e Sobrancelhas" width={407} height={184} className="mx-auto h-auto w-[220px] mix-blend-multiply" priority />
-          <h1 className="mt-8 text-center font-serif text-2xl text-tinta">Acesse o painel</h1>
-          <p className="mt-1 text-center text-sm text-suave">Acesso restrito à equipe</p>
+        <div className="relative max-w-md">
+          <h2 className="font-serif text-5xl leading-[1.15]">Beleza com verdade, atendimento com cuidado.</h2>
+          <p className="mt-6 text-[15px] leading-relaxed text-white/70">
+            Cada conversa, cada agendamento e cada retorno em um só lugar — para a equipe chegar preparada em todo atendimento.
+          </p>
+        </div>
 
-          <div className="mt-8 space-y-4">
+        <p className="relative text-[11px] font-medium uppercase tracking-[0.25em] text-white/45">Painel administrativo · Acesso restrito</p>
+      </aside>
+
+      {/* Formulário */}
+      <main className="flex flex-1 items-center justify-center p-6 sm:p-12">
+        <form onSubmit={entrar} className="w-full max-w-[420px]">
+          <Image src="/brand/logo-recortado.png" alt="Renata Cascaioli – Estética e Sobrancelhas" width={407} height={184} className="mb-10 h-auto w-[180px] mix-blend-multiply lg:hidden" priority />
+
+          <span className="block h-px w-10 bg-ouro" />
+          <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.25em] text-ouro-esc">Espaço da equipe</p>
+          <h1 className="mt-2 font-serif text-4xl text-tinta">Acesse o painel</h1>
+          <p className="mt-3 text-[15px] text-suave">Entre com seu e-mail e senha para acompanhar o dia a dia da clínica.</p>
+
+          <div className="mt-10 space-y-5">
             <div>
-              <label className="rotulo" htmlFor="email">E-mail</label>
-              <input id="email" type="email" autoComplete="email" className="campo py-2.5" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+              <label className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.18em] text-suave" htmlFor="email">E-mail</label>
+              <div className="relative">
+                <Mail size={17} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mudo" />
+                <input id="email" type="email" autoComplete="email" placeholder="seu@email.com" className="campo rounded-xl py-3.5 pl-11" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+              </div>
             </div>
             <div>
-              <label className="rotulo" htmlFor="senha">Senha</label>
+              <label className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.18em] text-suave" htmlFor="senha">Senha</label>
               <div className="relative">
-                <input id="senha" type={verSenha ? "text" : "password"} autoComplete="current-password" className="campo py-2.5 pr-10" value={senha} onChange={(e) => setSenha(e.target.value)} required />
-                <button type="button" onClick={() => setVerSenha((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-mudo hover:text-ameixa" aria-label={verSenha ? "Ocultar senha" : "Mostrar senha"}>
+                <Lock size={17} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mudo" />
+                <input id="senha" type={verSenha ? "text" : "password"} autoComplete="current-password" placeholder="Sua senha" className="campo rounded-xl py-3.5 pl-11 pr-11" value={senha} onChange={(e) => setSenha(e.target.value)} required />
+                <button type="button" onClick={() => setVerSenha((v) => !v)} className="absolute right-4 top-1/2 -translate-y-1/2 text-mudo hover:text-ameixa" aria-label={verSenha ? "Ocultar senha" : "Mostrar senha"}>
                   {verSenha ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
               </div>
             </div>
+
+            <div className="flex justify-end">
+              <button type="button" onClick={esqueci} className="text-sm text-ouro-esc underline decoration-ouro/40 underline-offset-4 hover:decoration-ouro-esc">
+                Esqueci minha senha
+              </button>
+            </div>
+
             {erro && <p className="text-sm text-perigo">{erro}</p>}
             {aviso && <p className="text-sm text-verde">{aviso}</p>}
-            <button className="btn-primario w-full py-3" disabled={carregando || !loginAtivo}>
-              <LogIn size={17} /> {carregando ? "Entrando…" : "Entrar"}
-            </button>
-            <button type="button" onClick={esqueci} className="block w-full text-center text-sm text-ouro-esc hover:underline">
-              Esqueci minha senha
+
+            <button className="btn-primario w-full rounded-xl py-4 text-sm font-semibold uppercase tracking-[0.2em]" disabled={carregando || !loginAtivo}>
+              {carregando ? "Entrando…" : "Entrar"}
             </button>
           </div>
+
+          <p className="mt-12 text-center text-xs text-mudo">Renata Cascaioli · Estética &amp; Sobrancelhas</p>
         </form>
-      </div>
+      </main>
     </div>
   );
 }
