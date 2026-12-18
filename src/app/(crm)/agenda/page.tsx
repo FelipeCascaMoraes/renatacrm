@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Clock, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Plus, Trash2, Users, Wallet } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { Carregando, Modal, Vazio } from "@/components/ui";
-import { hojeISO, normalizar } from "@/lib/formato";
+import { brl, hojeISO, normalizar } from "@/lib/formato";
 import type { Agendamento, StatusAgendamento, TipoAgendamento } from "@/lib/types";
 
 /* ---------------- Datas (sempre no fuso local, como texto YYYY-MM-DD) ---------------- */
@@ -612,6 +612,83 @@ function ResumoDia({ iso, lista, onAbrir, onNovo }: { iso: string; lista: Agenda
 
 /* ---------------- Página ---------------- */
 
+/* ---------------- Resumo da semana ---------------- */
+
+function ResumoSemana({ inicio }: { inicio: string }) {
+  const fimSemana = somarDias(inicio, 6);
+  const { banco } = useDados();
+  const r = useMemo(() => {
+    if (!banco) return null;
+    const catalogo = banco.configuracoes.procedimentos;
+    const lista = banco.agendamentos.filter(
+      (a) => a.tipo !== "bloqueio" && a.status !== "cancelado" && a.data >= inicio && a.data <= fimSemana,
+    );
+    const porProc = new Map<string, { nome: string; qtd: number; valor: number; temPreco: boolean }>();
+    for (const a of lista) {
+      for (const nome of separarProcedimentos(a.procedimento)) {
+        const p = catalogo.find((x) => normalizar(x.nome) === normalizar(nome));
+        const chave = normalizar(p?.nome ?? nome);
+        const item = porProc.get(chave) ?? { nome: p?.nome ?? nome, qtd: 0, valor: 0, temPreco: !!p };
+        item.qtd += 1;
+        item.valor += p?.preco ?? 0;
+        porProc.set(chave, item);
+      }
+    }
+    const procs = [...porProc.values()].sort((a, b) => b.valor - a.valor || b.qtd - a.qtd);
+    const clientes = new Set(lista.map((a) => a.contatoId ?? normalizar(a.clienteNome)));
+    return {
+      total: procs.reduce((s, p) => s + p.valor, 0),
+      procs,
+      semPreco: procs.filter((p) => !p.temPreco).reduce((s, p) => s + p.qtd, 0),
+      atendimentos: lista.length,
+      clientes: clientes.size,
+      confirmados: lista.filter((a) => a.status === "confirmado" || a.status === "concluido").length,
+    };
+  }, [banco, inicio, fimSemana]);
+  if (!r) return null;
+
+  const [a, b] = [paraData(inicio), paraData(fimSemana)];
+  const periodo = `${a.getDate()}/${a.getMonth() + 1} a ${b.getDate()}/${b.getMonth() + 1}`;
+
+  return (
+    <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="cartao p-5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium uppercase tracking-wider text-suave">Faturamento projetado · semana {periodo}</span>
+          <span className="text-ouro"><Wallet size={18} /></span>
+        </div>
+        <div className="mt-2 font-serif text-[28px] leading-tight text-tinta">{brl(r.total)}</div>
+        <div className="mt-1 text-xs text-mudo">
+          {r.atendimentos ? `${r.atendimentos} atendimento${r.atendimentos > 1 ? "s" : ""}, sem contar os cancelados` : "Nenhum atendimento nesta semana"}
+          {r.semPreco > 0 && ` · ${r.semPreco} procedimento${r.semPreco > 1 ? "s" : ""} fora da tabela, sem valor`}
+        </div>
+        {r.procs.length > 0 && (
+          <ul className="mt-3 divide-y divide-linha border-t border-linha text-sm">
+            {r.procs.map((p) => (
+              <li key={p.nome} className="flex items-center justify-between gap-3 py-1.5">
+                <span className="min-w-0 truncate text-tinta">
+                  {p.nome} <span className="text-mudo">× {p.qtd}</span>
+                </span>
+                <span className={p.temPreco ? "text-tinta" : "text-mudo"}>{p.temPreco ? brl(p.valor) : "sem valor"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="cartao p-5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium uppercase tracking-wider text-suave">Clientes na semana</span>
+          <span className="text-ouro"><Users size={18} /></span>
+        </div>
+        <div className="mt-2 font-serif text-[28px] leading-tight text-tinta">{r.clientes}</div>
+        <div className="mt-1 text-xs text-mudo">
+          {r.atendimentos} atendimento{r.atendimentos === 1 ? "" : "s"} · {r.confirmados} confirmado{r.confirmados === 1 ? "" : "s"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Agenda() {
   const { banco, busca } = useDados();
   const [visao, setVisao] = useState<Visao>("semana");
@@ -702,6 +779,8 @@ export default function Agenda() {
           <Plus size={16} /> Novo agendamento
         </button>
       </div>
+
+      <ResumoSemana inicio={semana[0]} />
 
       {visao === "mes" && <VisaoMes ref0={ref0} eventos={eventos} onDia={abrirDia} onNovo={(iso) => novo(iso)} onAbrir={setEditando} />}
       {visao === "semana" && <GradeHorarios dias={semana} eventos={eventos} onDia={abrirDia} onNovo={novo} onAbrir={setEditando} />}
