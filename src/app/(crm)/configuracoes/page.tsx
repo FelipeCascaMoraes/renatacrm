@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, LogOut, Plus, QrCode, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { Carregando } from "@/components/ui";
 import type { Configuracoes, EtapaFunil, Procedimento } from "@/lib/types";
@@ -168,22 +168,19 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
                   : "Sem chave configurada, a IA responde por palavras-chave. Para usar o Claude, crie o arquivo .env.local com ANTHROPIC_API_KEY=... e reinicie o servidor."}
               </p>
             </div>
-            <div className="rounded-xl border border-linha p-4">
-              <div className="flex items-center gap-2 text-sm font-medium"><span className="h-2.5 w-2.5 rounded-full bg-mudo" /> WhatsApp · não conectado</div>
-              <p className="mt-1 text-sm text-suave">Nesta versão local, as mensagens das clientes são simuladas na Central de conversas (“Simular cliente” e “Simular nova conversa”).</p>
-            </div>
+            <WhatsAppCard />
             <div className="rounded-xl border border-perigo/30 bg-[#FBF3F1] p-4">
-              <div className="text-sm font-medium text-perigo">Restaurar dados de exemplo</div>
-              <p className="mt-1 text-sm text-suave">Apaga todos os contatos, conversas, lançamentos, conteúdos e configurações e recria os dados de exemplo.</p>
+              <div className="text-sm font-medium text-perigo">Zerar o CRM</div>
+              <p className="mt-1 text-sm text-suave">Apaga todos os contatos, conversas e lançamentos. A base de conhecimento e as configurações voltam ao padrão.</p>
               <button
                 className="btn mt-3 border border-perigo/40 bg-white text-perigo hover:bg-perigo hover:text-white"
                 onClick={async () => {
-                  if (!confirm("Tem certeza? Todos os dados locais serão substituídos.")) return;
+                  if (!confirm("Tem certeza? Contatos, conversas e lançamentos serão apagados definitivamente.")) return;
                   await api("/api/reset");
                   onReset();
                 }}
               >
-                <RotateCcw size={15} /> Restaurar
+                <RotateCcw size={15} /> Zerar dados
               </button>
             </div>
           </div>
@@ -200,6 +197,139 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+interface StatusWhatsApp {
+  configurado?: boolean;
+  instancia?: string;
+  estado?: "open" | "connecting" | "close" | "inexistente";
+  numero?: string;
+  nome?: string;
+  qr?: string;
+  codigo?: string;
+  erro?: string;
+}
+
+/** Conexão do WhatsApp pela Evolution API: status, QR code para parear e desconexão. */
+function WhatsAppCard() {
+  const { api } = useDados();
+  const [st, setSt] = useState<StatusWhatsApp | null>(null);
+  const [pareando, setPareando] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+
+  const atualizar = useCallback(
+    async (comQr: boolean) => {
+      try {
+        const r = await api<StatusWhatsApp>(`/api/whatsapp${comQr ? "?qr=1" : ""}`, "GET");
+        setSt((ant) => ({ ...r, qr: r.qr ?? (comQr ? ant?.qr : undefined) }));
+        if (r.estado === "open") setPareando(false);
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : "Erro ao consultar o WhatsApp");
+      }
+    },
+    [api],
+  );
+
+  // Consulta o status ao abrir a aba (fora do corpo do efeito, para não disparar setState síncrono).
+  useEffect(() => {
+    const t = setTimeout(() => void atualizar(false), 0);
+    return () => clearTimeout(t);
+  }, [atualizar]);
+
+  // Enquanto o QR está na tela, renova a cada 5s (ele expira) e para quando conecta ou depois de 3 minutos.
+  useEffect(() => {
+    if (!pareando) return;
+    const t = setInterval(() => void atualizar(true), 5000);
+    const fim = setTimeout(() => setPareando(false), 180_000);
+    return () => {
+      clearInterval(t);
+      clearTimeout(fim);
+    };
+  }, [pareando, atualizar]);
+
+  async function conectar() {
+    setErro("");
+    setOcupado(true);
+    try {
+      const r = await api<StatusWhatsApp>("/api/whatsapp", "POST", { acao: "conectar" });
+      setSt((ant) => ({ ...ant, ...r }));
+      setPareando(r.estado !== "open");
+      if (r.estado === "open") await atualizar(false);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao conectar");
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function desconectar() {
+    if (!confirm("Desconectar o WhatsApp? A IA deixa de receber e responder mensagens até conectar de novo.")) return;
+    setErro("");
+    setOcupado(true);
+    try {
+      await api("/api/whatsapp", "POST", { acao: "desconectar" });
+      await atualizar(false);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao desconectar");
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  const conectado = st?.estado === "open";
+  const cor = conectado ? "bg-verde" : st?.configurado ? "bg-ouro" : "bg-mudo";
+  const rotulo = !st
+    ? "verificando…"
+    : !st.configurado
+      ? "não configurado"
+      : conectado
+        ? `conectado${st.numero ? ` · +${st.numero}` : ""}${st.nome ? ` (${st.nome})` : ""}`
+        : pareando
+          ? "aguardando leitura do QR code"
+          : "desconectado";
+
+  return (
+    <div className="rounded-xl border border-linha p-4">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <span className={`h-2.5 w-2.5 rounded-full ${cor}`} /> WhatsApp (Evolution API) · {rotulo}
+      </div>
+      <p className="mt-1 text-sm text-suave">
+        {!st?.configurado
+          ? "Defina EVOLUTION_API_URL, EVOLUTION_API_KEY e EVOLUTION_WEBHOOK_TOKEN nas variáveis de ambiente. Enquanto isso, simule mensagens na Central de conversas."
+          : conectado
+            ? "As mensagens das clientes chegam na Central de conversas e a IA responde pelo WhatsApp. Se alguém responder pelo celular, a conversa passa para a equipe."
+            : "Conecte o número da clínica lendo o QR code no celular: WhatsApp › Aparelhos conectados › Conectar um aparelho."}
+      </p>
+
+      {pareando && st?.qr && (
+        <div className="mt-3 flex flex-col items-start gap-2">
+          {/* eslint-disable-next-line @next/next/no-img-element -- QR em data URL gerado pela Evolution */}
+          <img src={st.qr} alt="QR code para conectar o WhatsApp" className="h-56 w-56 rounded-lg border border-linha bg-white p-2" />
+          {st.codigo && <div className="text-sm">Ou use o código de pareamento: <strong className="tracking-widest">{st.codigo}</strong></div>}
+        </div>
+      )}
+
+      {(erro || st?.erro) && st?.configurado !== false && <p className="mt-2 text-sm text-perigo">{erro || st?.erro}</p>}
+
+      {st?.configurado && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {conectado ? (
+            <button className="btn-linha" onClick={desconectar} disabled={ocupado}>
+              <LogOut size={15} /> Desconectar
+            </button>
+          ) : (
+            <button className="btn-primario" onClick={conectar} disabled={ocupado}>
+              <QrCode size={15} /> {ocupado ? "Gerando QR code…" : pareando ? "Gerar novo QR code" : "Conectar WhatsApp"}
+            </button>
+          )}
+          <button className="btn-linha" onClick={() => void atualizar(false)} disabled={ocupado}>
+            <RefreshCw size={15} /> Atualizar status
+          </button>
+        </div>
+      )}
     </div>
   );
 }

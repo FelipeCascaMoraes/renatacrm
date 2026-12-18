@@ -1,7 +1,7 @@
 # CRM · Renata Cascaioli
 
 CRM com assistente virtual (IA) para a Renata Cascaioli · Estética e Sobrancelhas.
-Versão para testes **locais**: os dados ficam em `data/db.json` (criado na primeira execução com dados de exemplo).
+Os dados ficam no Firestore (Firebase) quando as credenciais estão no `.env.local`; sem elas, em `data/db.json` para testes locais. O CRM começa vazio: só a base de conhecimento e as configurações da clínica vêm preenchidas.
 
 ## Rodar
 
@@ -21,7 +21,7 @@ npm run dev                  # http://localhost:3000
 | Financeiro | Receitas e despesas por mês, saldo, a receber, marcar como pago |
 | Central de conversas | Filtros (Todas, Não lidas, Com a IA, Com a equipe, Pausadas, Encerradas), assumir / devolver para a IA, pausar, encerrar, registrar aceite |
 | Base de conhecimento | Conteúdos que a IA usa (ativar/desativar) e simulador para testar respostas |
-| Configurações | Dados da clínica, assistente (tom, boas-vindas, palavras de transferência), etapas do funil, procedimentos e preços, restaurar dados de exemplo |
+| Configurações | Dados da clínica, assistente (tom, boas-vindas, palavras de transferência), etapas do funil, procedimentos e preços, zerar o CRM |
 
 ## Como a IA funciona
 
@@ -29,4 +29,12 @@ npm run dev                  # http://localhost:3000
 - A resposta é estruturada: texto, se deve **transferir para a equipe** (e o motivo), etapa sugerida do funil e procedimento de interesse.
 - A IA só avança leads entre etapas abertas; ganho/perda ficam com a equipe. **Registrar aceite** move para "Fechado" e lança a receita pendente.
 - Quando a equipe envia uma mensagem, ela assume a conversa e a IA para de responder até "Devolver para a IA".
-- Sem WhatsApp conectado: use **Simular nova conversa** e o seletor **Simular cliente** na Central de conversas.
+- Sem WhatsApp conectado, use **Simular nova conversa** e o seletor **Simular cliente** na Central de conversas.
+
+## WhatsApp (Evolution API)
+
+1. Preencha `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_WEBHOOK_TOKEN` (e, se quiser, `EVOLUTION_INSTANCE` e `APP_URL`) no `.env.local` e na Vercel. Veja `.env.example`.
+2. Em **Configurações › Sistema**, clique em **Conectar WhatsApp** e leia o QR code no celular da clínica (WhatsApp › Aparelhos conectados). O CRM cria a instância e aponta o webhook para `/api/whatsapp/webhook?token=...` sozinho.
+3. Mensagens recebidas viram contatos e conversas; a IA responde pelo WhatsApp. A equipe responde pela Central de conversas ou direto pelo celular: nos dois casos a conversa passa para a equipe e a IA para de responder.
+
+Grupos, status e canais são ignorados. Mídia (foto, áudio, documento) aparece como aviso em texto. A Evolution precisa alcançar o CRM pela internet: em `localhost`, use um túnel (ngrok, cloudflared) e defina `APP_URL`.

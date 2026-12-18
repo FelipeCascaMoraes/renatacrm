@@ -1,12 +1,38 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "crypto";
+import { timingSafeEqual } from "crypto";
 
-// Integração com a API oficial do WhatsApp (Meta Cloud API).
-// Variáveis: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET.
+// Integração com o WhatsApp pela Evolution API (v2).
+// Variáveis: EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCE, EVOLUTION_WEBHOOK_TOKEN e, opcional, APP_URL.
 
-const VERSAO_GRAPH = process.env.WHATSAPP_GRAPH_VERSION || "v23.0";
+const base = () => (process.env.EVOLUTION_API_URL ?? "").replace(/\/+$/, "");
+export const instanciaWhatsApp = () => process.env.EVOLUTION_INSTANCE?.trim() || "renata";
 
-export const whatsappConfigurado = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+export const whatsappConfigurado = () =>
+  Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY && process.env.EVOLUTION_WEBHOOK_TOKEN);
+
+/** Chamada à Evolution API. Lança erro com a mensagem da API quando a resposta não é 2xx. */
+async function evolution<T = Record<string, unknown>>(caminho: string, metodo = "GET", corpo?: unknown): Promise<T> {
+  const r = await fetch(`${base()}${caminho}`, {
+    method: metodo,
+    headers: { apikey: process.env.EVOLUTION_API_KEY ?? "", "Content-Type": "application/json" },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    signal: AbortSignal.timeout(20_000),
+    cache: "no-store",
+  });
+  const json = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const resp = (json as { response?: { message?: unknown } })?.response?.message;
+    const msg = Array.isArray(resp) ? resp.flat().join("; ") : (resp ?? (json as { message?: string })?.message ?? (json as { error?: string })?.error);
+    throw new ErroEvolution(r.status, `Evolution ${r.status}: ${msg ? String(msg) : "erro desconhecido"}`);
+  }
+  return json as T;
+}
+
+export class ErroEvolution extends Error {
+  constructor(public status: number, mensagem: string) {
+    super(mensagem);
+  }
+}
 
 /** Converte um telefone do CRM para o formato da API (só dígitos, com DDI 55). */
 export function paraNumeroWhatsApp(telefone: string) {
@@ -16,7 +42,7 @@ export function paraNumeroWhatsApp(telefone: string) {
 
 /**
  * Compara dois telefones brasileiros ignorando formatação, DDI e o nono dígito
- * (a Meta às vezes entrega o número sem o 9 depois do DDD).
+ * (o WhatsApp às vezes entrega o número sem o 9 depois do DDD).
  */
 export function mesmoTelefone(a: string, b: string) {
   const chave = (t: string) => {
@@ -29,97 +55,207 @@ export function mesmoTelefone(a: string, b: string) {
   return ka.length >= 8 && ka === chave(b);
 }
 
-/** Envia uma mensagem de texto. Fora da janela de 24h a Meta recusa (é preciso usar template). */
+/** Envia uma mensagem de texto. Retorna o id da mensagem no WhatsApp, quando a API informa. */
 export async function enviarTextoWhatsApp(para: string, texto: string) {
-  const r = await fetch(`https://graph.facebook.com/${VERSAO_GRAPH}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: para.replace(/\D/g, ""),
-      type: "text",
-      text: { preview_url: false, body: texto },
-    }),
-    signal: AbortSignal.timeout(20_000),
+  const json = await evolution<{ key?: { id?: string } }>(`/message/sendText/${encodeURIComponent(instanciaWhatsApp())}`, "POST", {
+    number: para.replace(/\D/g, ""),
+    text: texto,
   });
-  const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`WhatsApp ${r.status}: ${json?.error?.message ?? "erro desconhecido"}`);
-  return json?.messages?.[0]?.id as string | undefined;
+  return json?.key?.id;
 }
 
-/** Confere a assinatura X-Hub-Signature-256 enviada pela Meta (se WHATSAPP_APP_SECRET estiver definido). */
-export function assinaturaValida(corpo: string, assinatura: string | null) {
-  const segredo = process.env.WHATSAPP_APP_SECRET;
-  if (!segredo) return true;
-  if (!assinatura?.startsWith("sha256=")) return false;
-  const esperado = Buffer.from(createHmac("sha256", segredo).update(corpo).digest("hex"));
-  const recebido = Buffer.from(assinatura.slice(7));
-  return esperado.length === recebido.length && timingSafeEqual(esperado, recebido);
+/** O webhook leva um token secreto na URL (?token=...), porque a Evolution não assina as chamadas. */
+export function tokenWebhookValido(token: string | null) {
+  const esperado = process.env.EVOLUTION_WEBHOOK_TOKEN;
+  if (!esperado || !token) return false;
+  const a = Buffer.from(esperado);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---------- Conexão (QR code) ----------
+
+export type EstadoConexao = "open" | "connecting" | "close" | "inexistente";
+
+export async function estadoConexao(): Promise<EstadoConexao> {
+  try {
+    const r = await evolution<{ instance?: { state?: string } }>(`/instance/connectionState/${encodeURIComponent(instanciaWhatsApp())}`);
+    const s = r?.instance?.state;
+    return s === "open" || s === "connecting" ? s : "close";
+  } catch (e) {
+    if (e instanceof ErroEvolution && e.status === 404) return "inexistente";
+    throw e;
+  }
+}
+
+/** Número e nome do WhatsApp conectado (quando a API informa). */
+export async function perfilConectado(): Promise<{ numero?: string; nome?: string }> {
+  try {
+    const r = await evolution<unknown>(`/instance/fetchInstances?instanceName=${encodeURIComponent(instanciaWhatsApp())}`);
+    const i = (Array.isArray(r) ? r[0] : r) as { ownerJid?: string; profileName?: string; instance?: { owner?: string; profileName?: string } } | undefined;
+    const jid = i?.ownerJid ?? i?.instance?.owner;
+    return { numero: jid ? jid.split("@")[0].split(":")[0] : undefined, nome: i?.profileName ?? i?.instance?.profileName };
+  } catch {
+    return {};
+  }
+}
+
+const EVENTOS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "CONNECTION_UPDATE"];
+
+/** Cria a instância (se não existir), aponta o webhook para o CRM e devolve o QR code para conectar. */
+export async function conectar(urlWebhook: string): Promise<{ estado: EstadoConexao; qr?: string; codigo?: string }> {
+  if ((await estadoConexao()) === "inexistente") {
+    await evolution("/instance/create", "POST", {
+      instanceName: instanciaWhatsApp(),
+      integration: "WHATSAPP-BAILEYS",
+      qrcode: false,
+      groupsIgnore: true,
+      readMessages: false,
+      alwaysOnline: false,
+    });
+  }
+  await configurarWebhook(urlWebhook);
+  return qrCode();
+}
+
+/** QR code atual para parear o celular (o QR expira em poucos segundos; a tela busca de novo). */
+export async function qrCode(): Promise<{ estado: EstadoConexao; qr?: string; codigo?: string }> {
+  const r = await evolution<{ base64?: string; pairingCode?: string; instance?: { state?: string } }>(`/instance/connect/${encodeURIComponent(instanciaWhatsApp())}`);
+  if (r?.instance?.state === "open") return { estado: "open" };
+  return { estado: "connecting", qr: r?.base64, codigo: r?.pairingCode ?? undefined };
+}
+
+async function configurarWebhook(url: string) {
+  const nome = encodeURIComponent(instanciaWhatsApp());
+  try {
+    await evolution(`/webhook/set/${nome}`, "POST", { webhook: { enabled: true, url, byEvents: false, base64: false, events: EVENTOS } });
+  } catch (e) {
+    // Versões 2.0/2.1 usam outros nomes de campo.
+    if (!(e instanceof ErroEvolution) || e.status !== 400) throw e;
+    await evolution(`/webhook/set/${nome}`, "POST", { webhook: { enabled: true, url, webhookByEvents: false, webhookBase64: false, events: EVENTOS } });
+  }
+}
+
+export async function desconectar() {
+  await evolution(`/instance/logout/${encodeURIComponent(instanciaWhatsApp())}`, "DELETE");
+}
+
+// ---------- Webhook ----------
+
+/** "messages.upsert", "MESSAGES_UPSERT" e "messages-upsert" viram "messages.upsert". */
+export function nomeEvento(payload: unknown) {
+  return String((payload as { event?: unknown })?.event ?? "").toLowerCase().replace(/[_-]/g, ".");
+}
+
+export function instanciaDoPayload(payload: unknown) {
+  const i = (payload as { instance?: unknown })?.instance;
+  return typeof i === "string" ? i : typeof i === "object" && i ? String((i as { instanceName?: unknown }).instanceName ?? "") : "";
 }
 
 export interface MensagemRecebida {
-  waId: string; // id da mensagem (wamid), usado para não processar duas vezes
-  de: string; // número de quem enviou, ex.: 5511999999999
+  waId: string; // id da mensagem no WhatsApp, usado para não processar duas vezes
+  de: string; // número da cliente, ex.: 5511999999999
   nome?: string;
   texto: string;
+  /** true quando foi enviada pelo próprio WhatsApp da clínica (celular, WhatsApp Web ou pela API). */
+  daClinica: boolean;
 }
 
-/** Extrai as mensagens do payload do webhook. Mídia vira um aviso em texto. */
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
+
+/** Acha o número de telefone da conversa. Chats endereçados por LID trazem o número em campos alternativos. */
+function numeroDaConversa(key: Obj, dados: Obj): string | null {
+  const candidatos = [key.remoteJid, key.remoteJidAlt, key.senderPn, dados.senderPn, key.participantAlt].map((x) => (typeof x === "string" ? x : ""));
+  const remoto = candidatos[0];
+  if (/@g\.us$|@broadcast$|@newsletter$/.test(remoto)) return null; // grupos, status e canais
+  const pn = candidatos.find((j) => j.endsWith("@s.whatsapp.net"));
+  return pn ? pn.split("@")[0].split(":")[0] : null;
+}
+
+const NOMES_MIDIA: Record<string, string> = {
+  imageMessage: "uma imagem",
+  audioMessage: "um áudio",
+  videoMessage: "um vídeo",
+  documentMessage: "um documento",
+  stickerMessage: "uma figurinha",
+  locationMessage: "uma localização",
+  liveLocationMessage: "uma localização",
+  contactMessage: "um contato",
+  contactsArrayMessage: "contatos",
+};
+
+/** Tira o texto de uma mensagem do WhatsApp. Mídia vira um aviso em texto; reações e mensagens de protocolo são ignoradas. */
+function textoDaMensagem(mensagem: Obj, daClinica: boolean): string {
+  let m = mensagem;
+  // Mensagens temporárias e de visualização única vêm embrulhadas.
+  for (const k of ["ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension", "documentWithCaptionMessage"]) {
+    const dentro = obj(obj(m[k]).message);
+    if (Object.keys(dentro).length) m = dentro;
+  }
+  if (typeof m.conversation === "string") return m.conversation;
+  const ext = obj(m.extendedTextMessage);
+  if (typeof ext.text === "string") return ext.text;
+  const botao = obj(m.buttonsResponseMessage).selectedDisplayText ?? obj(m.templateButtonReplyMessage).selectedDisplayText ?? obj(m.listResponseMessage).title;
+  if (typeof botao === "string") return botao;
+  for (const [tipo, nome] of Object.entries(NOMES_MIDIA)) {
+    if (!m[tipo]) continue;
+    const legenda = obj(m[tipo]).caption;
+    const aviso = daClinica ? `[Enviado pelo celular: ${nome}]` : `[A cliente enviou ${nome}]`;
+    return typeof legenda === "string" && legenda.trim() ? `${aviso} ${legenda.trim()}` : aviso;
+  }
+  return "";
+}
+
+/** Extrai as mensagens de um evento messages.upsert (o campo data pode ser um objeto ou uma lista). */
 export function extrairMensagens(payload: unknown): MensagemRecebida[] {
+  if (nomeEvento(payload) !== "messages.upsert") return [];
+  const dados = (payload as { data?: unknown }).data;
+  const lista = Array.isArray(dados) ? dados : Array.isArray(obj(dados).messages) ? (obj(dados).messages as unknown[]) : [dados];
   const saida: MensagemRecebida[] = [];
-  const p = payload as {
-    entry?: { changes?: { field?: string; value?: { contacts?: { wa_id: string; profile?: { name?: string } }[]; messages?: Record<string, unknown>[] } }[] }[];
-  };
-  for (const entry of p.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      if (change.field !== "messages") continue;
-      const v = change.value ?? {};
-      for (const m of v.messages ?? []) {
-        const de = String(m.from ?? "");
-        const nome = v.contacts?.find((c) => c.wa_id === de)?.profile?.name;
-        const tipo = String(m.type ?? "");
-        let texto: string;
-        if (tipo === "text") texto = (m.text as { body?: string })?.body ?? "";
-        else if (tipo === "button") texto = (m.button as { text?: string })?.text ?? "";
-        else if (tipo === "interactive") {
-          const i = m.interactive as { button_reply?: { title?: string }; list_reply?: { title?: string } };
-          texto = i?.button_reply?.title ?? i?.list_reply?.title ?? "";
-        } else {
-          const nomes: Record<string, string> = { image: "uma imagem", audio: "um áudio", video: "um vídeo", document: "um documento", sticker: "uma figurinha", location: "uma localização" };
-          texto = `[A cliente enviou ${nomes[tipo] ?? "uma mensagem não suportada"}]`;
-        }
-        if (de && texto.trim()) saida.push({ waId: String(m.id ?? ""), de, nome, texto: texto.trim() });
+  for (const item of lista) {
+    const d = obj(item);
+    const key = obj(d.key);
+    const de = numeroDaConversa(key, d);
+    if (!de) {
+      if (key.remoteJid && !/@g\.us$|@broadcast$|@newsletter$/.test(String(key.remoteJid))) {
+        console.warn(`[WhatsApp] mensagem ignorada: não foi possível achar o número de ${String(key.remoteJid)}`);
       }
+      continue;
     }
+    const daClinica = key.fromMe === true;
+    const texto = textoDaMensagem(obj(d.message), daClinica).trim();
+    if (!texto) continue;
+    saida.push({
+      waId: String(key.id ?? ""),
+      de,
+      nome: daClinica ? undefined : typeof d.pushName === "string" ? d.pushName : undefined,
+      texto,
+      daClinica,
+    });
   }
   return saida;
 }
 
 export interface StatusEntrega {
   waId: string;
-  status: string; // sent | delivered | read | failed
+  status: string; // ERROR | PENDING | SERVER_ACK | DELIVERY_ACK | READ | PLAYED
   para: string;
-  erro?: string;
 }
 
-/** Extrai os avisos de entrega (enviada, entregue, lida, falhou) do payload do webhook. */
+/** Extrai os avisos de entrega de um evento messages.update. */
 export function extrairStatus(payload: unknown): StatusEntrega[] {
-  const saida: StatusEntrega[] = [];
-  const p = payload as {
-    entry?: { changes?: { field?: string; value?: { statuses?: Record<string, unknown>[] } }[] }[];
-  };
-  for (const entry of p.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      if (change.field !== "messages") continue;
-      for (const st of change.value?.statuses ?? []) {
-        const erros = (st.errors as { code?: number; title?: string; message?: string; error_data?: { details?: string } }[] | undefined) ?? [];
-        const erro = erros
-          .map((e) => [e.code ? `#${e.code}` : "", e.title || e.message, e.error_data?.details].filter(Boolean).join(" "))
-          .join("; ");
-        saida.push({ waId: String(st.id ?? ""), status: String(st.status ?? ""), para: String(st.recipient_id ?? ""), erro: erro || undefined });
-      }
-    }
-  }
-  return saida;
+  if (nomeEvento(payload) !== "messages.update") return [];
+  const dados = (payload as { data?: unknown }).data;
+  const lista = Array.isArray(dados) ? dados : [dados];
+  return lista.map((item) => {
+    const d = obj(item);
+    const key = obj(d.key);
+    const status = d.status ?? obj(d.update).status;
+    return {
+      waId: String(d.keyId ?? key.id ?? ""),
+      status: typeof status === "number" ? (["ERROR", "PENDING", "SERVER_ACK", "DELIVERY_ACK", "READ", "PLAYED"][status] ?? "") : String(status ?? ""),
+      para: String(d.remoteJid ?? key.remoteJid ?? "").split("@")[0],
+    };
+  });
 }
