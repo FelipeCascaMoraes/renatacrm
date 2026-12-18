@@ -83,7 +83,7 @@ export function Sidebar() {
 export function Topbar() {
   const path = usePathname();
   const { busca, setBusca, banco } = useDados();
-  const { usuario, loginAtivo, sair } = useSessao();
+  const { usuario } = useSessao();
   const pagina = PAGINAS.find((p) => path.startsWith(p.href)) ?? PAGINAS[0];
   const alertas = banco?.conversas.filter((c) => c.status === "equipe" && c.naoLidas > 0).length ?? 0;
   return (
@@ -106,11 +106,6 @@ export function Topbar() {
           <div className="max-w-[200px] truncate text-xs text-suave">{usuario?.email ?? "Farmacêutica esteta"}</div>
         </div>
         <Image src="/brand/renata.jpg" alt="Renata Cascaioli" width={44} height={44} className="h-11 w-11 rounded-full object-cover object-top ring-2 ring-ouro/40" />
-        {loginAtivo && (
-          <button onClick={sair} className="rounded-full p-2 text-suave hover:bg-bege hover:text-ameixa" title="Sair" aria-label="Sair">
-            <LogOut size={18} />
-          </button>
-        )}
       </div>
     </header>
   );
