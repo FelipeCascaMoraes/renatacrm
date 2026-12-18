@@ -60,6 +60,8 @@ export interface ItemConhecimento {
   titulo: string;
   categoria: CategoriaConhecimento;
   conteudo: string;
+  /** Fotos anexadas (ex.: antes e depois, ambiente, resultado). */
+  fotos?: FotoConhecimento[];
   ativo: boolean;
   atualizadoEm: string;
 }
@@ -126,3 +128,8 @@ export interface Banco {
 }
 
 export type Colecao = "contatos" | "conversas" | "transacoes" | "conhecimento" | "agendamentos";
+
+export interface FotoConhecimento {
+  url: string;
+  legenda?: string;
+}
