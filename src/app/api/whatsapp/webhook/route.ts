@@ -12,11 +12,9 @@ import { lerBanco } from "@/lib/store";
 import {
   extrairMensagens,
   extrairStatus,
-  ficarIndisponivel,
   instanciaDoPayload,
   instanciaWhatsApp,
   marcarComoLidas,
-  mostrarDigitando,
   nomeEvento,
   tokenWebhookValido,
 } from "@/lib/whatsapp";
@@ -52,7 +50,7 @@ export async function POST(request: Request) {
 
 /**
  * Grava as mensagens e responde com debounce: espera a cliente parar de escrever
- * (mostrando "digitando…") e só a chamada da última mensagem aciona a IA.
+ * e só a chamada da última mensagem aciona a IA.
  * Mensagens mandadas em sequência viram uma resposta só.
  */
 async function processar(mensagens: MensagemRecebida[]) {
@@ -75,7 +73,7 @@ async function processar(mensagens: MensagemRecebida[]) {
   if (!ultimas.size) return;
   const banco = await lerBanco();
   const espera = esperaResposta(banco);
-  // Conversa com a IA: a cliente vê as setinhas azuis na hora (e depois o "digitando…").
+  // Conversa com a IA: a cliente vê as setinhas azuis na hora.
   // Com a equipe, fica sem ler, para a Renata ver no celular.
   if (banco.configuracoes.assistente.ativo) {
     const comIA = [...recebidas].filter(([id]) => banco.conversas.find((c) => c.id === id)?.status === "ia").flatMap(([, l]) => l);
@@ -85,24 +83,14 @@ async function processar(mensagens: MensagemRecebida[]) {
 }
 
 async function responderDepoisDaEspera(conversaId: string, mensagemId: string, de: string, espera: number) {
-  // A Evolution manda "parou de digitar" quando o tempo acaba: o primeiro termina um pouco
-  // antes da espera, para não apagar o segundo (o que fica enquanto a IA pensa).
-  if (espera > 0) mostrarDigitando(de, espera * 1000 - 500);
-  let respondeu = false;
+  // Sem "digitando…": a Evolution 2.3.7 não consegue mostrá-lo nas conversas endereçadas por LID.
   try {
     if (!(await aguardarClienteTerminar(conversaId, mensagemId, espera))) return; // chegou outra: ela responde
-    respondeu = true;
-    mostrarDigitando(de, 25_000); // enquanto a IA pensa; some quando a resposta chega
     const ia = await responderComIA(conversaId);
-    if (ia.descartada) {
-      respondeu = false; // a chamada da mensagem mais nova continua o "digitando"
-      return;
-    }
+    if (ia.descartada) return; // a chamada da mensagem mais nova responde
     await entregarRespostaIA(conversaId, ia, de);
   } catch (e) {
     console.error("[WhatsApp] falha ao responder:", e);
-  } finally {
-    if (respondeu) await ficarIndisponivel();
   }
 }
 

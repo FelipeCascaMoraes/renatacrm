@@ -107,7 +107,7 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
                 onChange={(e) => assist("esperaRespostaSeg", Math.min(30, Math.max(0, Math.round(Number(e.target.value) || 0))))}
               />
               <p className="mt-1 text-xs text-mudo">
-                A IA espera a cliente parar de escrever (mostrando “digitando…” no WhatsApp) e responde tudo de uma vez. Cada mensagem nova reinicia a contagem. 0 = responde na hora.
+                A IA espera a cliente parar de escrever e responde tudo de uma vez. Cada mensagem nova reinicia a contagem. 0 = responde na hora.
               </p>
             </div>
             <div><label className="rotulo">Tom de voz</label><textarea className="campo min-h-16" value={cfg.assistente.tom} onChange={(e) => assist("tom", e.target.value)} /></div>

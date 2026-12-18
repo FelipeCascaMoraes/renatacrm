@@ -1,7 +1,7 @@
 import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
 import { gerarResposta, resolverFotos } from "./agente";
-import { enviarImagemWhatsApp, enviarTextoWhatsApp, mesmoTelefone, mostrarDigitando, whatsappConfigurado } from "./whatsapp";
+import { enviarImagemWhatsApp, enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
 import { dataPorExtenso, paraMinutos, proximosHorarios, verificarHorario } from "./disponibilidade";
 import type { MotivoIndisponivel } from "./disponibilidade";
 import type { Banco, Contato, Conversa, Mensagem } from "./types";
@@ -157,7 +157,7 @@ export function dividirEmBaloes(texto: string) {
   return [...partes.slice(0, MAX_BALOES - 1), partes.slice(MAX_BALOES - 1).join("\n\n")];
 }
 
-/** Tempo de "digitando…" antes de um balão, proporcional ao tamanho (entre 1,2 s e 3,5 s). */
+/** Pausa antes de um balão, proporcional ao tamanho (entre 1,2 s e 3,5 s). */
 const pausaAntesDe = (texto: string) => Math.min(3500, Math.max(1200, texto.length * 35));
 
 const MOTIVOS: Record<MotivoIndisponivel, string> = {
@@ -256,7 +256,7 @@ export async function entregarNoWhatsApp(conversaId: string, mensagemId: string,
 }
 
 /**
- * Envia a resposta da IA: um balão de cada vez, com "digitando…" entre eles
+ * Envia a resposta da IA: um balão de cada vez, com uma pausa entre eles
  * (como uma pessoa escrevendo), e depois as fotos, na ordem.
  */
 export async function entregarRespostaIA(conversaId: string, ia: RespostaIA, destino: string) {
@@ -265,7 +265,6 @@ export async function entregarRespostaIA(conversaId: string, ia: RespostaIA, des
   for (const [i, b] of baloes.entries()) {
     if (i > 0) {
       const pausa = pausaAntesDe(b.texto);
-      mostrarDigitando(destino, pausa + 1000);
       await new Promise((r) => setTimeout(r, pausa));
     }
     const erro = await entregarNoWhatsApp(conversaId, b.mensagemId, destino, b.texto);
