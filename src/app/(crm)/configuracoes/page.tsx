@@ -96,6 +96,20 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
               <input type="checkbox" className="h-5 w-5 accent-ameixa" checked={cfg.assistente.ativo} onChange={(e) => assist("ativo", e.target.checked)} />
             </label>
             <div><label className="rotulo">Nome exibido</label><input className="campo" value={cfg.assistente.nome} onChange={(e) => assist("nome", e.target.value)} /></div>
+            <div>
+              <label className="rotulo">Esperar antes de responder (segundos)</label>
+              <input
+                className="campo w-32"
+                type="number"
+                min={0}
+                max={30}
+                value={cfg.assistente.esperaRespostaSeg ?? 8}
+                onChange={(e) => assist("esperaRespostaSeg", Math.min(30, Math.max(0, Math.round(Number(e.target.value) || 0))))}
+              />
+              <p className="mt-1 text-xs text-mudo">
+                A IA espera a cliente parar de escrever (mostrando “digitando…” no WhatsApp) e responde tudo de uma vez. Cada mensagem nova reinicia a contagem. 0 = responde na hora.
+              </p>
+            </div>
             <div><label className="rotulo">Tom de voz</label><textarea className="campo min-h-16" value={cfg.assistente.tom} onChange={(e) => assist("tom", e.target.value)} /></div>
             <div><label className="rotulo">Mensagem de boas-vindas</label><textarea className="campo min-h-28" value={cfg.assistente.mensagemBoasVindas} onChange={(e) => assist("mensagemBoasVindas", e.target.value)} /></div>
             <div><label className="rotulo">Instruções adicionais</label><textarea className="campo min-h-20" value={cfg.assistente.instrucoesExtras} onChange={(e) => assist("instrucoesExtras", e.target.value)} /></div>

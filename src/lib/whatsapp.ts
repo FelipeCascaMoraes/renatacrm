@@ -90,6 +90,22 @@ export async function enviarImagemWhatsApp(para: string, url: string, legenda?: 
   }
 }
 
+/**
+ * Mostra "digitando…" para a cliente por alguns segundos. Não espera a Evolution
+ * (ela só responde quando o tempo acaba) e ignora falhas: é só um detalhe visual.
+ */
+export function mostrarDigitando(para: string, ms: number) {
+  if (!whatsappConfigurado()) return;
+  const duracao = Math.min(Math.max(ms, 1000), 60_000);
+  void fetch(`${base()}/chat/sendPresence/${encodeURIComponent(instanciaWhatsApp())}`, {
+    method: "POST",
+    headers: { apikey: process.env.EVOLUTION_API_KEY ?? "", "Content-Type": "application/json" },
+    body: JSON.stringify({ number: para.replace(/\D/g, ""), presence: "composing", delay: duracao }),
+    signal: AbortSignal.timeout(duracao + 5000),
+    cache: "no-store",
+  }).catch(() => undefined);
+}
+
 /** O webhook leva um token secreto na URL (?token=...), porque a Evolution não assina as chamadas. */
 export function tokenWebhookValido(token: string | null) {
   const esperado = process.env.EVOLUTION_WEBHOOK_TOKEN;

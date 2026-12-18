@@ -21,6 +21,27 @@ export interface RespostaIA {
   mensagemId?: string;
   /** Fotos da base que a IA mandou junto, já gravadas na conversa (enviar depois do texto). */
   fotos?: Array<{ mensagemId: string; url: string }>;
+  /** true quando a cliente mandou outra mensagem enquanto a IA pensava: a resposta foi jogada fora. */
+  descartada?: boolean;
+}
+
+const ultimaDaCliente = (c: Conversa) => [...c.mensagens].reverse().find((m) => m.autor === "cliente");
+
+/** Segundos de espera antes de responder (debounce), entre 0 e 30. */
+export function esperaResposta(banco: Banco) {
+  const s = banco.configuracoes.assistente.esperaRespostaSeg;
+  return Math.min(30, Math.max(0, typeof s === "number" && Number.isFinite(s) ? s : 8));
+}
+
+/**
+ * Debounce: espera a cliente parar de digitar. Devolve true se a mensagem informada
+ * ainda é a última da cliente depois da espera (então esta chamada responde);
+ * false se chegou outra depois (a chamada da mensagem mais nova é que responde).
+ */
+export async function aguardarClienteTerminar(conversaId: string, mensagemId: string, segundos: number) {
+  if (segundos > 0) await new Promise((r) => setTimeout(r, segundos * 1000));
+  const c = (await lerBanco()).conversas.find((x) => x.id === conversaId);
+  return Boolean(c && ultimaDaCliente(c)?.id === mensagemId);
 }
 
 export async function responderComIA(conversaId: string): Promise<RespostaIA> {
@@ -29,6 +50,7 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
   if (!conversa || conversa.status !== "ia" || !banco.configuracoes.assistente.ativo) return {};
   const ultima = conversa.mensagens[conversa.mensagens.length - 1];
   if (!ultima || ultima.autor !== "cliente") return {};
+  const respondendoA = ultima.id;
 
   let decisao;
   try {
@@ -57,6 +79,8 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
   const enviada = await alterarBanco((b) => {
     const c = b.conversas.find((x) => x.id === conversaId);
     if (!c || c.status !== "ia") return false; // a equipe pode ter assumido enquanto a IA pensava
+    // A cliente escreveu de novo enquanto a IA pensava: a resposta da mensagem nova cobre tudo.
+    if (ultimaDaCliente(c)?.id !== respondendoA) return "descartada" as const;
     const agora = new Date().toISOString();
     const contato = b.contatos.find((x) => x.id === c.contatoId);
     let etapaSugerida = decisao.etapaSugeridaId;
@@ -109,6 +133,7 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
     }
     return true;
   });
+  if (enviada === "descartada") return { modo: decisao.modo, descartada: true };
   if (!enviada) return { modo: decisao.modo };
   return { modo: decisao.modo, resposta: msgIA.texto, mensagemId: msgIA.id, fotos: msgsFotos.map((m) => ({ mensagemId: m.id, url: m.midia.url })) };
 }
@@ -281,7 +306,7 @@ export async function registrarMensagemRecebida(dados: {
   origem?: Contato["origem"];
   whatsapp?: string;
   waId?: string;
-}): Promise<{ conversaId: string; contatoId: string } | null> {
+}): Promise<{ conversaId: string; contatoId: string; mensagemId: string } | null> {
   return alterarBanco((b) => {
     if (dados.waId && b.conversas.some((c) => c.mensagens.some((m) => m.waId === dados.waId))) return null;
     const agora = new Date().toISOString();
@@ -305,10 +330,11 @@ export async function registrarMensagemRecebida(dados: {
       conversa = { id: novoId("v"), contatoId: contato.id, canal: "whatsapp", status: "ia", naoLidas: 0, mensagens: [], atualizadoEm: agora };
       b.conversas.unshift(conversa);
     }
-    conversa.mensagens.push({ ...criarMensagem("cliente", dados.texto.trim()), ...(dados.waId ? { waId: dados.waId } : {}) });
+    const msg = criarMensagem("cliente", dados.texto.trim());
+    conversa.mensagens.push({ ...msg, ...(dados.waId ? { waId: dados.waId } : {}) });
     conversa.naoLidas += 1;
     conversa.atualizadoEm = agora;
-    return { conversaId: conversa.id, contatoId: contato.id };
+    return { conversaId: conversa.id, contatoId: contato.id, mensagemId: msg.id };
   });
 }
 

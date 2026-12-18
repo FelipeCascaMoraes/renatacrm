@@ -38,4 +38,6 @@ npm run dev                  # http://localhost:3000
 2. Em **Configurações › Sistema**, clique em **Conectar WhatsApp** e leia o QR code no celular da clínica (WhatsApp › Aparelhos conectados). O CRM cria a instância e aponta o webhook para `/api/whatsapp/webhook?token=...` sozinho.
 3. Mensagens recebidas viram contatos e conversas; a IA responde pelo WhatsApp. A equipe responde pela Central de conversas ou direto pelo celular: nos dois casos a conversa passa para a equipe e a IA para de responder.
 
+A IA espera a cliente parar de escrever (padrão 8 s, mostrando "digitando…") e responde tudo numa mensagem só; cada mensagem nova reinicia a espera, e uma resposta que ficou desatualizada enquanto a IA pensava é descartada. O tempo fica em Configurações › Assistente virtual.
+
 Grupos, status e canais são ignorados. Mídia (foto, áudio, documento) aparece como aviso em texto. A Evolution precisa alcançar o CRM pela internet: em `localhost`, use um túnel (ngrok, cloudflared) e defina `APP_URL`.

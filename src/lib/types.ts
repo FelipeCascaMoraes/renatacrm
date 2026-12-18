@@ -99,6 +99,11 @@ export interface Configuracoes {
     mensagemBoasVindas: string;
     instrucoesExtras: string;
     palavrasEscalacao: string[];
+    /**
+     * Segundos que a IA espera depois da última mensagem da cliente antes de responder
+     * (junta mensagens mandadas em sequência numa resposta só). Padrão: 8.
+     */
+    esperaRespostaSeg?: number;
   };
   etapas: EtapaFunil[];
   procedimentos: Procedimento[];
