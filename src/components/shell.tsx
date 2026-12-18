@@ -20,6 +20,7 @@ export const PAGINAS = [
 export function Sidebar() {
   const path = usePathname();
   const { banco } = useDados();
+  const { loginAtivo, sair } = useSessao();
   const pendentes = banco?.conversas.filter((c) => c.status === "equipe" && c.naoLidas > 0).length ?? 0;
   return (
     <aside className="flex w-[248px] shrink-0 flex-col border-r border-rosa-linha bg-gradient-to-b from-rosa-claro via-rosa to-rosa-medio">
@@ -50,15 +51,17 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <div className="m-3 rounded-xl border border-white/70 bg-white/55 p-3 text-xs text-suave">
-        <div className="flex items-center gap-2 font-medium text-tinta">
-          <span className={`h-2 w-2 rounded-full ${banco?.ia.conectada ? "bg-verde" : "bg-ouro"}`} />
-          {banco?.ia.conectada ? "IA conectada" : "IA em modo demonstração"}
+      {loginAtivo && (
+        <div className="border-t border-rosa-linha p-3">
+          <button
+            onClick={sair}
+            className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm text-texto transition-colors hover:bg-white/45 hover:text-ameixa"
+          >
+            <LogOut size={18} className="text-ouro" />
+            <span>Sair</span>
+          </button>
         </div>
-        <div className="mt-1 leading-snug">
-          {banco?.ia.conectada ? `Modelo ${banco.ia.modelo}` : "Defina OPENROUTER_API_KEY para ativar a IA."}
-        </div>
-      </div>
+      )}
     </aside>
   );
 }
