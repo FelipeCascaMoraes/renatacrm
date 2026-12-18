@@ -9,7 +9,16 @@ import {
   responderComIA,
 } from "@/lib/atendimento";
 import { lerBanco } from "@/lib/store";
-import { extrairMensagens, extrairStatus, instanciaDoPayload, instanciaWhatsApp, mostrarDigitando, nomeEvento, tokenWebhookValido } from "@/lib/whatsapp";
+import {
+  extrairMensagens,
+  extrairStatus,
+  ficarIndisponivel,
+  instanciaDoPayload,
+  instanciaWhatsApp,
+  mostrarDigitando,
+  nomeEvento,
+  tokenWebhookValido,
+} from "@/lib/whatsapp";
 import type { MensagemRecebida, StatusEntrega } from "@/lib/whatsapp";
 
 // Webhook da Evolution API. Não exige login: a Evolution chama direto, com ?token=EVOLUTION_WEBHOOK_TOKEN na URL.
@@ -65,15 +74,24 @@ async function processar(mensagens: MensagemRecebida[]) {
 }
 
 async function responderDepoisDaEspera(conversaId: string, mensagemId: string, de: string, espera: number) {
+  // A Evolution manda "parou de digitar" quando o tempo acaba: o primeiro termina um pouco
+  // antes da espera, para não apagar o segundo (o que fica enquanto a IA pensa).
+  if (espera > 0) mostrarDigitando(de, espera * 1000 - 500);
+  let respondeu = false;
   try {
-    if (espera > 0) mostrarDigitando(de, espera * 1000);
     if (!(await aguardarClienteTerminar(conversaId, mensagemId, espera))) return; // chegou outra: ela responde
-    mostrarDigitando(de, 20_000); // enquanto a IA pensa; some quando a resposta chega
+    respondeu = true;
+    mostrarDigitando(de, 25_000); // enquanto a IA pensa; some quando a resposta chega
     const ia = await responderComIA(conversaId);
-    if (ia.descartada) return;
+    if (ia.descartada) {
+      respondeu = false; // a chamada da mensagem mais nova continua o "digitando"
+      return;
+    }
     await entregarRespostaIA(conversaId, ia, de);
   } catch (e) {
     console.error("[WhatsApp] falha ao responder:", e);
+  } finally {
+    if (respondeu) await ficarIndisponivel();
   }
 }
 
