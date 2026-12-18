@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Clock, Plus, Trash2, Users, Wallet } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, Plus, Trash2, Users, Wallet } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { Carregando, Modal, Vazio } from "@/components/ui";
 import { brl, hojeISO, normalizar } from "@/lib/formato";
-import type { Agendamento, StatusAgendamento, TipoAgendamento } from "@/lib/types";
+import type { Agendamento, Banco, StatusAgendamento, TipoAgendamento } from "@/lib/types";
 
 /* ---------------- Datas (sempre no fuso local, como texto YYYY-MM-DD) ---------------- */
 
@@ -54,6 +54,8 @@ const SEPARADOR_PROCS = " + ";
 const separarProcedimentos = (texto?: string) =>
   (texto ?? "").split(SEPARADOR_PROCS).map((p) => p.trim()).filter(Boolean);
 const juntarProcedimentos = (lista: string[]) => lista.map((p) => p.trim()).filter(Boolean).join(SEPARADOR_PROCS);
+const precoProcedimento = (banco: Banco, nome: string) => banco.configuracoes.procedimentos.find((x) => normalizar(x.nome) === normalizar(nome));
+const somaPrecos = (banco: Banco, lista: string[]) => lista.reduce((t, nome) => t + (precoProcedimento(banco, nome)?.preco ?? 0), 0);
 
 function AgendamentoForm({
   agendamento,
@@ -77,15 +79,21 @@ function AgendamentoForm({
   });
   const [procs, setProcs] = useState<string[]>(() => separarProcedimentos(agendamento?.procedimento));
   const [novoProc, setNovoProc] = useState("");
+  const [valor, setValor] = useState(() => {
+    const v = agendamento?.valor ?? (banco ? somaPrecos(banco, separarProcedimentos(agendamento?.procedimento)) : 0);
+    return v ? String(v) : "";
+  });
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
   if (!banco) return null;
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((s) => ({ ...s, [k]: e.target.value }));
 
-  // A duração passa a ser a soma dos procedimentos do catálogo escolhidos.
+  // A duração e o valor passam a ser a soma dos procedimentos do catálogo escolhidos (dá para ajustar depois).
   const mudarProcs = (lista: string[]) => {
     setProcs(lista);
+    const preco = somaPrecos(banco, lista);
+    setValor(preco ? String(preco) : "");
     const total = lista.reduce((t, nome) => t + (banco.configuracoes.procedimentos.find((x) => x.nome === nome)?.duracaoMin ?? 0), 0);
     if (total > 0) setF((s) => ({ ...s, duracaoMin: String(total) }));
   };
@@ -131,6 +139,7 @@ function AgendamentoForm({
       procedimento: bloqueio ? "" : juntarProcedimentos([...procs, ...(procs.includes(novoProc.trim()) ? [] : [novoProc])]),
       status: bloqueio ? ("confirmado" as StatusAgendamento) : f.status,
       duracaoMin: Number(f.duracaoMin) || 30,
+      valor: bloqueio || valor.trim() === "" ? null : Math.max(0, Number(valor.replace(",", ".")) || 0),
       contatoId: contato?.id,
     };
     setSalvando(true);
@@ -208,6 +217,22 @@ function AgendamentoForm({
         />
         <p className="mt-1 text-xs text-mudo">Escolha na lista ou digite e tecle Enter. Pode adicionar vários; a duração soma sozinha.</p>
         <datalist id="agenda-procs">{banco.configuracoes.procedimentos.map((p) => <option key={p.id} value={p.nome} />)}</datalist>
+      </div>
+      )}
+      {!bloqueio && (
+      <div className="col-span-2">
+        <label className="rotulo">Valor (R$)</label>
+        <input
+          className="campo"
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="0.01"
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+          placeholder="0,00"
+        />
+        <p className="mt-1 text-xs text-mudo">Preenchido com a soma da tabela de procedimentos. Altere se houver desconto ou valor combinado.</p>
       </div>
       )}
       <div>
@@ -612,82 +637,152 @@ function ResumoDia({ iso, lista, onAbrir, onNovo }: { iso: string; lista: Agenda
 
 /* ---------------- Página ---------------- */
 
-/* ---------------- Resumo da semana ---------------- */
+/* ---------------- Resumo da semana e do mês ---------------- */
 
-function ResumoSemana({ inicio }: { inicio: string }) {
-  const fimSemana = somarDias(inicio, 6);
-  const { banco } = useDados();
-  const r = useMemo(() => {
-    if (!banco) return null;
-    const catalogo = banco.configuracoes.procedimentos;
-    const lista = banco.agendamentos.filter(
-      (a) => a.tipo !== "bloqueio" && a.status !== "cancelado" && a.data >= inicio && a.data <= fimSemana,
-    );
-    const porProc = new Map<string, { nome: string; qtd: number; valor: number; temPreco: boolean }>();
-    for (const a of lista) {
-      for (const nome of separarProcedimentos(a.procedimento)) {
-        const p = catalogo.find((x) => normalizar(x.nome) === normalizar(nome));
-        const chave = normalizar(p?.nome ?? nome);
-        const item = porProc.get(chave) ?? { nome: p?.nome ?? nome, qtd: 0, valor: 0, temPreco: !!p };
-        item.qtd += 1;
-        item.valor += p?.preco ?? 0;
-        porProc.set(chave, item);
-      }
+type ItemProc = { nome: string; qtd: number; valor: number; temPreco: boolean };
+type ItemCliente = { nome: string; atendimentos: Agendamento[]; valor: number };
+
+/** Faturamento projetado e clientes dos atendimentos (sem cancelados e sem compromissos) que passam no filtro. */
+function resumir(banco: Banco, noPeriodo: (data: string) => boolean) {
+  const precoDe = (nome: string) => precoProcedimento(banco, nome);
+  const lista = banco.agendamentos
+    .filter((a) => a.tipo !== "bloqueio" && a.status !== "cancelado" && noPeriodo(a.data))
+    .sort((a, b) => a.data.localeCompare(b.data) || a.inicio.localeCompare(b.inicio));
+
+  const porProc = new Map<string, ItemProc>();
+  const porCliente = new Map<string, ItemCliente>();
+  let total = 0;
+  for (const a of lista) {
+    let valorAtendimento = 0;
+    for (const nome of separarProcedimentos(a.procedimento)) {
+      const p = precoDe(nome);
+      const chave = normalizar(p?.nome ?? nome);
+      const item = porProc.get(chave) ?? { nome: p?.nome ?? nome, qtd: 0, valor: 0, temPreco: !!p };
+      item.qtd += 1;
+      item.valor += p?.preco ?? 0;
+      porProc.set(chave, item);
+      valorAtendimento += p?.preco ?? 0;
     }
-    const procs = [...porProc.values()].sort((a, b) => b.valor - a.valor || b.qtd - a.qtd);
-    const clientes = new Set(lista.map((a) => a.contatoId ?? normalizar(a.clienteNome)));
-    return {
-      total: procs.reduce((s, p) => s + p.valor, 0),
-      procs,
-      semPreco: procs.filter((p) => !p.temPreco).reduce((s, p) => s + p.qtd, 0),
-      atendimentos: lista.length,
-      clientes: clientes.size,
-      confirmados: lista.filter((a) => a.status === "confirmado" || a.status === "concluido").length,
-    };
-  }, [banco, inicio, fimSemana]);
-  if (!r) return null;
+    // Valor combinado no agendamento vale mais que a tabela; a diferença vira "ajuste".
+    if (a.valor != null) valorAtendimento = a.valor;
+    total += valorAtendimento;
+    const chaveCliente = a.contatoId ?? normalizar(a.clienteNome);
+    const cli = porCliente.get(chaveCliente) ?? { nome: a.clienteNome, atendimentos: [], valor: 0 };
+    cli.atendimentos.push(a);
+    cli.valor += valorAtendimento;
+    porCliente.set(chaveCliente, cli);
+  }
+  const procs = [...porProc.values()].sort((a, b) => b.valor - a.valor || b.qtd - a.qtd);
+  return {
+    total,
+    procs,
+    ajuste: total - procs.reduce((s, p) => s + p.valor, 0),
+    clientes: [...porCliente.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+    atendimentos: lista.length,
+  };
+}
 
-  const [a, b] = [paraData(inicio), paraData(fimSemana)];
-  const periodo = `${a.getDate()}/${a.getMonth() + 1} a ${b.getDate()}/${b.getMonth() + 1}`;
-
+function CartaoValor({ titulo, valor, icone, onClick }: { titulo: string; valor: string; icone: React.ReactNode; onClick: () => void }) {
   return (
-    <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <div className="cartao p-5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium uppercase tracking-wider text-suave">Faturamento projetado · semana {periodo}</span>
-          <span className="text-ouro"><Wallet size={18} /></span>
-        </div>
-        <div className="mt-2 font-serif text-[28px] leading-tight text-tinta">{brl(r.total)}</div>
-        <div className="mt-1 text-xs text-mudo">
-          {r.atendimentos ? `${r.atendimentos} atendimento${r.atendimentos > 1 ? "s" : ""}, sem contar os cancelados` : "Nenhum atendimento nesta semana"}
-          {r.semPreco > 0 && ` · ${r.semPreco} procedimento${r.semPreco > 1 ? "s" : ""} fora da tabela, sem valor`}
-        </div>
-        {r.procs.length > 0 && (
-          <ul className="mt-3 divide-y divide-linha border-t border-linha text-sm">
-            {r.procs.map((p) => (
-              <li key={p.nome} className="flex items-center justify-between gap-3 py-1.5">
-                <span className="min-w-0 truncate text-tinta">
-                  {p.nome} <span className="text-mudo">× {p.qtd}</span>
-                </span>
-                <span className={p.temPreco ? "text-tinta" : "text-mudo"}>{p.temPreco ? brl(p.valor) : "sem valor"}</span>
-              </li>
-            ))}
-          </ul>
+    <button type="button" onClick={onClick} className="cartao p-5 text-left transition hover:border-ouro hover:shadow-md">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium uppercase tracking-wider text-suave">{titulo}</span>
+        <span className="text-ouro">{icone}</span>
+      </div>
+      <div className="mt-2 font-serif text-[28px] leading-tight text-tinta">{valor}</div>
+    </button>
+  );
+}
+
+function ListaProcedimentos({ r }: { r: ReturnType<typeof resumir> }) {
+  if (!r.procs.length) return <Vazio texto="Nenhum atendimento neste período." />;
+  const semPreco = r.procs.filter((p) => !p.temPreco).reduce((s, p) => s + p.qtd, 0);
+  return (
+    <div>
+      <ul className="divide-y divide-linha text-sm">
+        {r.procs.map((p) => (
+          <li key={p.nome} className="flex items-center justify-between gap-3 py-2">
+            <span className="min-w-0 truncate text-tinta">
+              {p.nome} <span className="text-mudo">× {p.qtd}</span>
+            </span>
+            <span className={p.temPreco ? "text-tinta" : "text-mudo"}>{p.temPreco ? brl(p.valor) : "sem valor"}</span>
+          </li>
+        ))}
+        {Math.abs(r.ajuste) >= 0.01 && (
+          <li className="flex items-center justify-between gap-3 py-2 text-suave">
+            <span>{r.ajuste < 0 ? "Descontos" : "Acréscimos"} nos valores combinados</span>
+            <span>{r.ajuste < 0 ? "− " : "+ "}{brl(Math.abs(r.ajuste))}</span>
+          </li>
         )}
-      </div>
-      <div className="cartao p-5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium uppercase tracking-wider text-suave">Clientes na semana</span>
-          <span className="text-ouro"><Users size={18} /></span>
-        </div>
-        <div className="mt-2 font-serif text-[28px] leading-tight text-tinta">{r.clientes}</div>
-        <div className="mt-1 text-xs text-mudo">
-          {r.atendimentos} atendimento{r.atendimentos === 1 ? "" : "s"} · {r.confirmados} confirmado{r.confirmados === 1 ? "" : "s"}
-        </div>
-      </div>
+        <li className="flex items-center justify-between gap-3 py-2 font-medium text-tinta">
+          <span>Total</span>
+          <span>{brl(r.total)}</span>
+        </li>
+      </ul>
+      <p className="mt-3 text-xs text-mudo">
+        {r.atendimentos} atendimento{r.atendimentos === 1 ? "" : "s"}, sem contar os cancelados. Valores da tabela de procedimentos, ou o valor combinado no agendamento.
+        {semPreco > 0 && ` ${semPreco} procedimento${semPreco > 1 ? "s" : ""} fora da tabela, sem valor.`}
+      </p>
     </div>
   );
 }
+
+function ListaClientes({ r }: { r: ReturnType<typeof resumir> }) {
+  if (!r.clientes.length) return <Vazio texto="Nenhuma cliente neste período." />;
+  const diaCurto = (iso: string) => paraData(iso).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
+  return (
+    <ul className="divide-y divide-linha text-sm">
+      {r.clientes.map((c) => (
+        <li key={c.nome + c.atendimentos[0].id} className="py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium text-tinta">{c.nome}</span>
+            <span className="text-tinta">{brl(c.valor)}</span>
+          </div>
+          {c.atendimentos.map((a) => (
+            <div key={a.id} className="mt-0.5 flex items-center gap-2 text-xs text-suave">
+              <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: STATUS[a.status].cor }} title={STATUS[a.status].rotulo} />
+              <span className="shrink-0">{diaCurto(a.data)} · {a.inicio}</span>
+              {a.procedimento && <span className="min-w-0 truncate">· {a.procedimento}</span>}
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ResumoPeriodo({ inicio, mes }: { inicio: string; mes: string }) {
+  const fimSemana = somarDias(inicio, 6);
+  const { banco } = useDados();
+  const [aberto, setAberto] = useState<"semana" | "clientes" | "mes" | null>(null);
+  const semana = useMemo(() => (banco ? resumir(banco, (d) => d >= inicio && d <= fimSemana) : null), [banco, inicio, fimSemana]);
+  const doMes = useMemo(() => (banco ? resumir(banco, (d) => d.startsWith(mes)) : null), [banco, mes]);
+  if (!semana || !doMes) return null;
+
+  const [a, b] = [paraData(inicio), paraData(fimSemana)];
+  const periodo = `${a.getDate()}/${a.getMonth() + 1} a ${b.getDate()}/${b.getMonth() + 1}`;
+  const nomeMes = MESES[paraData(`${mes}-01`).getMonth()];
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <CartaoValor titulo={`Faturamento · semana ${periodo}`} valor={brl(semana.total)} icone={<Wallet size={18} />} onClick={() => setAberto("semana")} />
+        <CartaoValor titulo="Clientes na semana" valor={String(semana.clientes.length)} icone={<Users size={18} />} onClick={() => setAberto("clientes")} />
+        <CartaoValor titulo={`Faturamento · ${nomeMes}`} valor={brl(doMes.total)} icone={<CalendarDays size={18} />} onClick={() => setAberto("mes")} />
+      </div>
+      <Modal aberto={aberto === "semana"} onFechar={() => setAberto(null)} titulo={`Faturamento projetado · ${periodo}`}>
+        <ListaProcedimentos r={semana} />
+      </Modal>
+      <Modal aberto={aberto === "clientes"} onFechar={() => setAberto(null)} titulo={`Clientes na semana · ${periodo}`}>
+        <ListaClientes r={semana} />
+      </Modal>
+      <Modal aberto={aberto === "mes"} onFechar={() => setAberto(null)} titulo={`Faturamento projetado · ${nomeMes}`}>
+        <ListaProcedimentos r={doMes} />
+      </Modal>
+    </>
+  );
+}
+
 
 export default function Agenda() {
   const { banco, busca } = useDados();
@@ -780,7 +875,7 @@ export default function Agenda() {
         </button>
       </div>
 
-      <ResumoSemana inicio={semana[0]} />
+      <ResumoPeriodo inicio={semana[0]} mes={ref0.slice(0, 7)} />
 
       {visao === "mes" && <VisaoMes ref0={ref0} eventos={eventos} onDia={abrirDia} onNovo={(iso) => novo(iso)} onAbrir={setEditando} />}
       {visao === "semana" && <GradeHorarios dias={semana} eventos={eventos} onDia={abrirDia} onNovo={novo} onAbrir={setEditando} />}

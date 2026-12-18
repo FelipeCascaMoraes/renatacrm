@@ -81,6 +81,8 @@ export interface Procedimento {
   categoria: "Pele" | "Sobrancelhas" | "Corpo e bem-estar";
   preco: number;
   duracaoMin: number;
+  /** Valor combinado do atendimento (R$). Vazio = soma dos preços da tabela de procedimentos. */
+  valor?: number | null;
 }
 
 export interface Configuracoes {
@@ -148,6 +150,8 @@ export interface Agendamento {
   data: string; // YYYY-MM-DD
   inicio: string; // HH:MM
   duracaoMin: number;
+  /** Valor combinado do atendimento (R$). Vazio = soma dos preços da tabela de procedimentos. */
+  valor?: number | null;
   status: StatusAgendamento;
   observacoes?: string;
   criadoEm: string;
