@@ -73,7 +73,7 @@ const SCHEMA = {
   additionalProperties: false,
   required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente", "agendarData", "agendarHorario", "fotosEnviar"],
   properties: {
-    resposta: { type: "string", description: "Mensagem a ser enviada no WhatsApp para a cliente." },
+    resposta: { type: "string", description: "Resposta para a cliente no WhatsApp. Separe as mensagens com uma linha em branco: cada bloco vira um balão separado." },
     escalar: { type: "boolean", description: "true quando a conversa precisa da Renata/equipe humana." },
     motivoEscalacao: { type: "string", description: "Motivo curto da transferência, ou string vazia." },
     etapaSugeridaId: { type: "string", description: "id da etapa do funil que melhor descreve o lead agora." },
@@ -128,7 +128,7 @@ Endereço: ${clinica.endereco}. Horário: ${clinica.horario}. Telefone: ${clinic
 
 Tom de voz: ${assistente.tom}
 
-Seu objetivo é tirar dúvidas com base apenas nas informações abaixo e conduzir a cliente para uma avaliação. Escreva mensagens curtas, como no WhatsApp (até 3 parágrafos curtos), sem markdown, sem títulos e sem asteriscos.
+Seu objetivo é tirar dúvidas com base apenas nas informações abaixo e conduzir a cliente para uma avaliação. Escreva como no WhatsApp, sem markdown, sem títulos e sem asteriscos. Quando a resposta tiver mais de uma ideia, divida em 2 ou 3 mensagens curtas (1 ou 2 frases cada), separadas por uma linha em branco: cada bloco é enviado como um balão separado, como uma pessoa digitando. Respostas simples ficam numa mensagem só. A pergunta para a cliente vai sempre na última mensagem.
 
 Jeito de escrever (como uma pessoa real da equipe):
 - Escreva como alguém da recepção conversando pelo celular: natural, simpático e direto. Use o primeiro nome da cliente de vez em quando, não em toda mensagem.
@@ -234,7 +234,8 @@ function historico(conversa: Conversa): Anthropic.Beta.BetaMessageParam[] {
     const role = m.autor === "cliente" ? "user" : "assistant";
     const texto = m.autor === "equipe" ? `[Mensagem da Renata/equipe] ${m.texto}` : m.texto;
     const ultima = msgs[msgs.length - 1];
-    if (ultima && ultima.role === role) ultima.content = `${ultima.content as string}\n${texto}`;
+    // Balões seguidos da IA voltam separados por linha em branco, o mesmo formato que ela usa para dividir.
+    if (ultima && ultima.role === role) ultima.content = `${ultima.content as string}${role === "assistant" ? "\n\n" : "\n"}${texto}`;
     else msgs.push({ role, content: texto });
   }
   // A API exige que a conversa comece com o usuário.

@@ -22,7 +22,7 @@ import {
 import type { MensagemRecebida, StatusEntrega } from "@/lib/whatsapp";
 
 // Webhook da Evolution API. Não exige login: a Evolution chama direto, com ?token=EVOLUTION_WEBHOOK_TOKEN na URL.
-export const maxDuration = 60;
+export const maxDuration = 120; // espera + IA + pausas entre os balões
 
 /** Eventos da Evolution: responde 200 na hora e processa depois. */
 export async function POST(request: Request) {

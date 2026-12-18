@@ -1,7 +1,7 @@
 import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
 import { gerarResposta, resolverFotos } from "./agente";
-import { enviarImagemWhatsApp, enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
+import { enviarImagemWhatsApp, enviarTextoWhatsApp, mesmoTelefone, mostrarDigitando, whatsappConfigurado } from "./whatsapp";
 import { dataPorExtenso, paraMinutos, proximosHorarios, verificarHorario } from "./disponibilidade";
 import type { MotivoIndisponivel } from "./disponibilidade";
 import type { Banco, Contato, Conversa, Mensagem } from "./types";
@@ -19,6 +19,8 @@ export interface RespostaIA {
   modo?: string;
   resposta?: string;
   mensagemId?: string;
+  /** A resposta dividida em balões, cada um já gravado na conversa como uma mensagem. */
+  baloes?: Array<{ mensagemId: string; texto: string }>;
   /** Fotos da base que a IA mandou junto, já gravadas na conversa (enviar depois do texto). */
   fotos?: Array<{ mensagemId: string; url: string }>;
   /** true quando a cliente mandou outra mensagem enquanto a IA pensava: a resposta foi jogada fora. */
@@ -70,7 +72,8 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
     return { erro };
   }
 
-  const msgIA = criarMensagem("ia", decisao.resposta);
+  // Cada bloco da resposta vira uma mensagem (um balão no WhatsApp).
+  let msgsIA = dividirEmBaloes(decisao.resposta).map((t) => criarMensagem("ia", t));
   // Fotos escolhidas pela IA: os códigos valem para a base lida antes de chamar o modelo.
   let msgsFotos = resolverFotos(banco, decisao.fotosEnviar).map((f) => ({
     ...criarMensagem("ia", `[Foto enviada: ${f.item}${f.legenda ? ` — ${f.legenda}` : ""}]`),
@@ -106,13 +109,13 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
           c.naoLidas += 1;
         }
       } else {
-        msgIA.texto = r.resposta;
+        msgsIA = [criarMensagem("ia", r.resposta)];
         etapaSugerida = contato.etapaId;
         msgsFotos = []; // a resposta virou outra (horário indisponível): as fotos não fazem mais sentido
       }
     }
 
-    c.mensagens.push(msgIA, ...msgsFotos);
+    c.mensagens.push(...msgsIA, ...msgsFotos);
     if (decisao.escalar) {
       c.status = "equipe";
       c.motivoEscalacao = decisao.motivoEscalacao || "A IA pediu ajuda da equipe.";
@@ -135,8 +138,27 @@ export async function responderComIA(conversaId: string): Promise<RespostaIA> {
   });
   if (enviada === "descartada") return { modo: decisao.modo, descartada: true };
   if (!enviada) return { modo: decisao.modo };
-  return { modo: decisao.modo, resposta: msgIA.texto, mensagemId: msgIA.id, fotos: msgsFotos.map((m) => ({ mensagemId: m.id, url: m.midia.url })) };
+  return {
+    modo: decisao.modo,
+    resposta: msgsIA.map((m) => m.texto).join("\n\n"),
+    mensagemId: msgsIA[0].id,
+    baloes: msgsIA.map((m) => ({ mensagemId: m.id, texto: m.texto })),
+    fotos: msgsFotos.map((m) => ({ mensagemId: m.id, url: m.midia.url })),
+  };
 }
+
+const MAX_BALOES = 4;
+
+/** Divide a resposta da IA nos blocos separados por linha em branco; o que passar do limite vai junto no último. */
+export function dividirEmBaloes(texto: string) {
+  const partes = texto.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean);
+  if (!partes.length) return [texto.trim()];
+  if (partes.length <= MAX_BALOES) return partes;
+  return [...partes.slice(0, MAX_BALOES - 1), partes.slice(MAX_BALOES - 1).join("\n\n")];
+}
+
+/** Tempo de "digitando…" antes de um balão, proporcional ao tamanho (entre 1,2 s e 3,5 s). */
+const pausaAntesDe = (texto: string) => Math.min(3500, Math.max(1200, texto.length * 35));
 
 const MOTIVOS: Record<MotivoIndisponivel, string> = {
   formato: "Não consegui reservar esse horário",
@@ -233,11 +255,22 @@ export async function entregarNoWhatsApp(conversaId: string, mensagemId: string,
   }
 }
 
-/** Envia a resposta da IA: primeiro o texto, depois as fotos, na ordem. */
+/**
+ * Envia a resposta da IA: um balão de cada vez, com "digitando…" entre eles
+ * (como uma pessoa escrevendo), e depois as fotos, na ordem.
+ */
 export async function entregarRespostaIA(conversaId: string, ia: RespostaIA, destino: string) {
-  if (!ia.resposta || !ia.mensagemId) return;
-  const erro = await entregarNoWhatsApp(conversaId, ia.mensagemId, destino, ia.resposta);
-  if (erro) return; // sem o texto, as fotos chegariam soltas
+  const baloes = ia.baloes ?? (ia.resposta && ia.mensagemId ? [{ mensagemId: ia.mensagemId, texto: ia.resposta }] : []);
+  if (!baloes.length) return;
+  for (const [i, b] of baloes.entries()) {
+    if (i > 0) {
+      const pausa = pausaAntesDe(b.texto);
+      mostrarDigitando(destino, pausa + 1000);
+      await new Promise((r) => setTimeout(r, pausa));
+    }
+    const erro = await entregarNoWhatsApp(conversaId, b.mensagemId, destino, b.texto);
+    if (erro) return; // não manda o resto fora de ordem nem as fotos soltas
+  }
   for (const f of ia.fotos ?? []) await entregarNoWhatsApp(conversaId, f.mensagemId, destino, "", f.url);
 }
 
