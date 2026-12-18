@@ -98,22 +98,31 @@ export function mostrarDigitando(para: string, ms: number) {
   if (!whatsappConfigurado()) return;
   const duracao = Math.min(Math.max(ms, 1000), 60_000);
   const nome = encodeURIComponent(instanciaWhatsApp());
+  const numero = para.replace(/\D/g, "");
+  const t0 = Date.now();
+  const id = Math.random().toString(36).slice(2, 7);
+  // Diagnóstico temporário do "digitando…" (o log da Vercel mostra o horário de cada linha).
+  console.log(`[digitando ${id}] início para ${numero} por ${duracao} ms`);
   void (async () => {
     try {
       // O WhatsApp só mostra "digitando…" de quem está disponível (online); a instância fica indisponível
       // de propósito, para o celular da clínica continuar recebendo notificações.
       await evolution(`/instance/setPresence/${nome}`, "POST", { presence: "available" });
+      console.log(`[digitando ${id}] disponível ok em ${Date.now() - t0} ms; enviando "composing"`);
       // A Evolution só responde quando o tempo acaba: não esperamos por ela.
       const r = await fetch(`${base()}/chat/sendPresence/${nome}`, {
         method: "POST",
         headers: { apikey: process.env.EVOLUTION_API_KEY ?? "", "Content-Type": "application/json" },
-        body: JSON.stringify({ number: para.replace(/\D/g, ""), presence: "composing", delay: duracao }),
+        body: JSON.stringify({ number: numero, presence: "composing", delay: duracao }),
         signal: AbortSignal.timeout(duracao + 5000),
         cache: "no-store",
       });
-      if (!r.ok) console.warn(`[WhatsApp] "digitando" recusado: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+      const corpo = (await r.text()).slice(0, 200);
+      console.log(`[digitando ${id}] Evolution respondeu HTTP ${r.status} após ${Date.now() - t0} ms: ${corpo}`);
+      if (!r.ok) console.warn(`[WhatsApp] "digitando" recusado: HTTP ${r.status} ${corpo}`);
     } catch (e) {
-      if (!(e instanceof Error && e.name === "TimeoutError")) console.warn("[WhatsApp] falha ao mostrar digitando:", e instanceof Error ? e.message : e);
+      const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      console.warn(`[digitando ${id}] interrompido após ${Date.now() - t0} ms: ${msg}`);
     }
   })();
 }
@@ -123,6 +132,7 @@ export async function ficarIndisponivel() {
   if (!whatsappConfigurado()) return;
   try {
     await evolution(`/instance/setPresence/${encodeURIComponent(instanciaWhatsApp())}`, "POST", { presence: "unavailable" });
+    console.log("[digitando] instância voltou a indisponível");
   } catch (e) {
     console.warn("[WhatsApp] falha ao ficar indisponível:", e instanceof Error ? e.message : e);
   }
