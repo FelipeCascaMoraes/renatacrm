@@ -100,6 +100,31 @@ export interface Configuracoes {
   };
   etapas: EtapaFunil[];
   procedimentos: Procedimento[];
+  agenda: ConfigAgenda;
+}
+
+/** Expediente de um dia da semana. Horários em HH:MM; a pausa (ex.: almoço) é opcional. */
+export interface HorarioDia {
+  aberto: boolean;
+  inicio: string;
+  fim: string;
+  pausaInicio?: string;
+  pausaFim?: string;
+}
+
+/** Regras que a IA usa para consultar horários livres e marcar avaliações. */
+export interface ConfigAgenda {
+  /** true: a IA marca o horário direto na agenda; false: só anota o pedido e a equipe marca. */
+  iaAgenda: boolean;
+  duracaoAvaliacaoMin: number;
+  /** De quanto em quanto tempo os horários começam (ex.: 30 → 08:00, 08:30...). */
+  intervaloMin: number;
+  /** Antecedência mínima para marcar, em minutos. */
+  antecedenciaMin: number;
+  /** Quantos dias à frente a IA pode oferecer. */
+  diasAFrente: number;
+  /** Índice 0 = domingo ... 6 = sábado. */
+  semana: HorarioDia[];
 }
 
 export type StatusAgendamento = "agendado" | "confirmado" | "concluido" | "cancelado";

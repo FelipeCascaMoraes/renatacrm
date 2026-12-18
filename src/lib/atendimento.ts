@@ -2,7 +2,9 @@ import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
 import { gerarResposta } from "./agente";
 import { enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
-import type { Contato, Conversa, Mensagem } from "./types";
+import { dataPorExtenso, proximosHorarios, verificarHorario } from "./disponibilidade";
+import type { MotivoIndisponivel } from "./disponibilidade";
+import type { Banco, Contato, Conversa, Mensagem } from "./types";
 
 export function criarMensagem(autor: Mensagem["autor"], texto: string): Mensagem {
   return { id: novoId("m"), autor, texto, criadoEm: new Date().toISOString() };
@@ -42,6 +44,35 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
     const c = b.conversas.find((x) => x.id === conversaId);
     if (!c || c.status !== "ia") return false; // a equipe pode ter assumido enquanto a IA pensava
     const agora = new Date().toISOString();
+    const contato = b.contatos.find((x) => x.id === c.contatoId);
+    let etapaSugerida = decisao.etapaSugeridaId;
+
+    if (contato) {
+      if (decisao.nomeCliente?.trim() && /^\+?[\d\s()-]+$/.test(contato.nome)) {
+        contato.nome = decisao.nomeCliente.trim();
+      }
+      if (decisao.procedimentoInteresse && !contato.procedimentoInteresse) {
+        const proc = b.configuracoes.procedimentos.find((p) => p.nome === decisao.procedimentoInteresse);
+        contato.procedimentoInteresse = decisao.procedimentoInteresse;
+        if (proc && !contato.valorEstimado) contato.valorEstimado = proc.preco;
+      }
+    }
+
+    // A IA escolheu um horário: confere de novo (a agenda pode ter mudado) e marca.
+    const marcar = contato && b.configuracoes.agenda?.iaAgenda && decisao.agendarData?.trim() && decisao.agendarHorario?.trim();
+    if (marcar) {
+      const r = marcarAvaliacao(b, contato, decisao.agendarData.trim(), decisao.agendarHorario.trim(), decisao.procedimentoInteresse || contato.procedimentoInteresse);
+      if (r.ok) {
+        if (r.novo) {
+          c.mensagens.push(criarMensagem("sistema", `Avaliação marcada pela IA na agenda: ${r.descricao}.`));
+          c.naoLidas += 1;
+        }
+      } else {
+        msgIA.texto = r.resposta;
+        etapaSugerida = contato.etapaId;
+      }
+    }
+
     c.mensagens.push(msgIA);
     if (decisao.escalar) {
       c.status = "equipe";
@@ -51,28 +82,78 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
     }
     c.atualizadoEm = agora;
 
-    const contato = b.contatos.find((x) => x.id === c.contatoId);
     if (contato) {
       const etapas = b.configuracoes.etapas;
       const atual = etapas.findIndex((e) => e.id === contato.etapaId);
-      const sugerida = etapas.findIndex((e) => e.id === decisao.etapaSugeridaId);
+      const sugerida = etapas.findIndex((e) => e.id === etapaSugerida);
       // A IA só avança etapas abertas; nunca marca ganho/perda nem volta etapas.
       if (sugerida > atual && etapas[sugerida]?.tipo === "aberta" && etapas[atual]?.tipo === "aberta") {
         contato.etapaId = etapas[sugerida].id;
-      }
-      if (decisao.nomeCliente?.trim() && /^\+?[\d\s()-]+$/.test(contato.nome)) {
-        contato.nome = decisao.nomeCliente.trim();
-      }
-      if (decisao.procedimentoInteresse && !contato.procedimentoInteresse) {
-        const proc = b.configuracoes.procedimentos.find((p) => p.nome === decisao.procedimentoInteresse);
-        contato.procedimentoInteresse = decisao.procedimentoInteresse;
-        if (proc && !contato.valorEstimado) contato.valorEstimado = proc.preco;
       }
       contato.atualizadoEm = agora;
     }
     return true;
   });
-  return enviada ? { modo: decisao.modo, resposta: decisao.resposta, mensagemId: msgIA.id } : { modo: decisao.modo };
+  return enviada ? { modo: decisao.modo, resposta: msgIA.texto, mensagemId: msgIA.id } : { modo: decisao.modo };
+}
+
+const MOTIVOS: Record<MotivoIndisponivel, string> = {
+  formato: "Não consegui reservar esse horário",
+  passado: "Esse horário já não dá mais para marcar",
+  longe: "Ainda não abrimos a agenda para essa data",
+  fechado: "Nesse dia a clínica não atende",
+  "fora-do-expediente": "Esse horário fica fora do nosso horário de atendimento",
+  ocupado: "Poxa, esse horário acabou de ser preenchido",
+};
+
+const horaFalada = (hhmm: string) => (hhmm.endsWith(":00") ? `${Number(hhmm.slice(0, 2))}h` : hhmm.replace(":", "h"));
+
+/**
+ * Cria o agendamento da avaliação se o horário estiver livre. Se não estiver,
+ * devolve uma resposta para a cliente com outros horários livres.
+ */
+export function marcarAvaliacao(
+  b: Banco,
+  contato: Contato,
+  data: string,
+  inicio: string,
+  procedimento?: string,
+): { ok: true; novo: boolean; descricao: string } | { ok: false; resposta: string } {
+  const cfg = b.configuracoes.agenda;
+  const duracao = cfg.duracaoAvaliacaoMin || 30;
+  const descricao = `${dataPorExtenso(data)} às ${inicio}`;
+  // Mesma cliente, mesmo horário: já está marcado (a IA repetiu a escolha).
+  if (b.agendamentos.some((a) => a.contatoId === contato.id && a.data === data && a.inicio === inicio && a.status !== "cancelado")) {
+    return { ok: true, novo: false, descricao };
+  }
+  const motivo = verificarHorario(b, data, inicio, duracao);
+  if (!motivo) {
+    const agora = new Date().toISOString();
+    b.agendamentos.push({
+      id: novoId("a"),
+      contatoId: contato.id,
+      clienteNome: contato.nome,
+      procedimento: procedimento ? `Avaliação · ${procedimento}` : "Avaliação gratuita",
+      data,
+      inicio,
+      duracaoMin: duracao,
+      status: "agendado",
+      observacoes: "Marcado pela IA no WhatsApp.",
+      criadoEm: agora,
+      atualizadoEm: agora,
+    });
+    return { ok: true, novo: true, descricao };
+  }
+
+  // Sugere outros horários: no mesmo dia, se houver; senão, no próximo dia com vaga.
+  const dias = proximosHorarios(b, duracao).filter((d) => d.horarios.length);
+  const mesmoDia = dias.find((d) => d.data === data);
+  const alvo = mesmoDia ?? dias.find((d) => d.data > data) ?? dias[0];
+  if (!alvo) return { ok: false, resposta: `${MOTIVOS[motivo]} e a agenda dos próximos dias está cheia. Vou pedir para a Renata ver um encaixe para você, tá?` };
+  const opcoes = alvo.horarios.length <= 3 ? alvo.horarios : [alvo.horarios[0], alvo.horarios[Math.floor(alvo.horarios.length / 2)], alvo.horarios[alvo.horarios.length - 1]];
+  const lista = opcoes.map(horaFalada).join(", ").replace(/, ([^,]*)$/, " ou $1");
+  const quando = mesmoDia ? "Nesse dia ainda tenho" : `O próximo dia com horário livre é ${dataPorExtenso(alvo.data)}:`;
+  return { ok: false, resposta: `${MOTIVOS[motivo]} 😕 ${quando} ${lista}. Algum desses fica bom para você?` };
 }
 
 /**

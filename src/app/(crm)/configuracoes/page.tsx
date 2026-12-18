@@ -3,9 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, LogOut, Plus, QrCode, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useDados } from "@/lib/cliente";
 import { Carregando } from "@/components/ui";
-import type { Configuracoes, EtapaFunil, Procedimento } from "@/lib/types";
+import type { ConfigAgenda, Configuracoes, EtapaFunil, HorarioDia, Procedimento } from "@/lib/types";
 
-const ABAS = ["Clínica", "Assistente virtual", "Funil de vendas", "Procedimentos", "Sistema"] as const;
+const ABAS = ["Clínica", "Assistente virtual", "Agenda", "Funil de vendas", "Procedimentos", "Sistema"] as const;
+const NOMES_DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+// Segunda primeiro, domingo por último.
+const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 type Aba = (typeof ABAS)[number];
 
 export default function ConfiguracoesPage() {
@@ -54,6 +57,8 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
     [e[i], e[j]] = [e[j], e[i]];
     setCfg({ ...cfg, etapas: e });
   };
+  const setAgenda = (d: Partial<ConfigAgenda>) => setCfg({ ...cfg, agenda: { ...cfg.agenda, ...d } });
+  const setDia = (i: number, d: Partial<HorarioDia>) => setAgenda({ semana: cfg.agenda.semana.map((h, j) => (j === i ? { ...h, ...d } : h)) });
   const setProc = (i: number, d: Partial<Procedimento>) => setCfg({ ...cfg, procedimentos: cfg.procedimentos.map((p, j) => (j === i ? { ...p, ...d } : p)) });
 
   return (
@@ -102,6 +107,70 @@ function Editor({ inicial, onReset }: { inicial: Configuracoes; onReset: () => v
                 onChange={(e) => assist("palavrasEscalacao", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))}
               />
               <p className="mt-1 text-xs text-mudo">Além delas, a IA transfere sozinha quando não tem segurança na resposta.</p>
+            </div>
+          </div>
+        )}
+
+        {aba === "Agenda" && cfg.agenda && (
+          <div className="max-w-3xl space-y-4">
+            <h2 className="font-serif text-xl">Agenda e horários</h2>
+            <p className="-mt-2 text-sm text-suave">
+              A IA consulta a agenda do CRM, oferece só horários livres dentro do expediente abaixo e marca a avaliação como “Agendado”. A equipe confirma na Agenda.
+            </p>
+            <label className="flex items-center justify-between rounded-xl bg-bege p-4">
+              <div>
+                <div className="text-sm font-medium">IA marca avaliações na agenda</div>
+                <div className="text-xs text-suave">Desligado: a IA só anota o dia e o período e passa a conversa para a equipe marcar.</div>
+              </div>
+              <input type="checkbox" className="h-5 w-5 accent-ameixa" checked={cfg.agenda.iaAgenda} onChange={(e) => setAgenda({ iaAgenda: e.target.checked })} />
+            </label>
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div>
+                <label className="rotulo">Duração da avaliação (min)</label>
+                <input className="campo" type="number" min={10} step={5} value={cfg.agenda.duracaoAvaliacaoMin} onChange={(e) => setAgenda({ duracaoAvaliacaoMin: Math.max(10, Number(e.target.value) || 30) })} />
+              </div>
+              <div>
+                <label className="rotulo">Horários a cada (min)</label>
+                <select className="campo" value={cfg.agenda.intervaloMin} onChange={(e) => setAgenda({ intervaloMin: Number(e.target.value) })}>
+                  {[15, 20, 30, 45, 60].map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="rotulo">Antecedência mínima (h)</label>
+                <input className="campo" type="number" min={0} step={1} value={cfg.agenda.antecedenciaMin / 60} onChange={(e) => setAgenda({ antecedenciaMin: Math.max(0, Math.round((Number(e.target.value) || 0) * 60)) })} />
+              </div>
+              <div>
+                <label className="rotulo">Oferecer até (dias)</label>
+                <input className="campo" type="number" min={1} max={60} value={cfg.agenda.diasAFrente} onChange={(e) => setAgenda({ diasAFrente: Math.min(60, Math.max(1, Number(e.target.value) || 14)) })} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="rotulo">Expediente</div>
+              {ORDEM_DIAS.map((i) => {
+                const h = cfg.agenda.semana[i];
+                return (
+                  <div key={i} className="flex flex-wrap items-center gap-2 rounded-xl border border-linha p-2">
+                    <label className="flex w-32 items-center gap-2 text-sm">
+                      <input type="checkbox" className="h-4 w-4 accent-ameixa" checked={h.aberto} onChange={(e) => setDia(i, { aberto: e.target.checked })} />
+                      {NOMES_DIAS[i]}
+                    </label>
+                    {h.aberto ? (
+                      <>
+                        <input type="time" className="campo w-28" value={h.inicio} onChange={(e) => setDia(i, { inicio: e.target.value })} />
+                        <span className="text-sm text-suave">às</span>
+                        <input type="time" className="campo w-28" value={h.fim} onChange={(e) => setDia(i, { fim: e.target.value })} />
+                        <span className="ml-2 text-sm text-suave">pausa</span>
+                        <input type="time" className="campo w-28" value={h.pausaInicio ?? ""} onChange={(e) => setDia(i, { pausaInicio: e.target.value || undefined })} />
+                        <span className="text-sm text-suave">às</span>
+                        <input type="time" className="campo w-28" value={h.pausaFim ?? ""} onChange={(e) => setDia(i, { pausaFim: e.target.value || undefined })} />
+                      </>
+                    ) : (
+                      <span className="text-sm text-mudo">Fechado</span>
+                    )}
+                  </div>
+                );
+              })}
+              <p className="text-xs text-mudo">A pausa (ex.: almoço) é opcional. Agendamentos já existentes na Agenda, exceto os cancelados, bloqueiam o horário.</p>
             </div>
           </div>
         )}

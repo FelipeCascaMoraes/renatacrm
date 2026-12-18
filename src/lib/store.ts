@@ -1,7 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import { bancoInicial } from "./seed";
+import { agendaPadrao, bancoInicial } from "./seed";
 import type { Banco, Colecao } from "./types";
 
 // Persistência:
@@ -19,6 +19,8 @@ const OPCIONAIS: Partial<Record<Chave, () => unknown>> = { agendamentos: () => [
 function completar(banco: Banco): Banco {
   const b = banco as unknown as Record<Chave, unknown>;
   for (const [k, padrao] of Object.entries(OPCIONAIS)) if (b[k as Chave] == null) b[k as Chave] = padrao();
+  // Bancos criados antes da integração com a agenda.
+  if (banco.configuracoes && !banco.configuracoes.agenda) banco.configuracoes.agenda = agendaPadrao();
   return banco;
 }
 

@@ -26,6 +26,19 @@ export const PROCEDIMENTOS_PADRAO: Configuracoes["procedimentos"] = [
   { id: "massagem", nome: "Massagem Relaxante", categoria: "Corpo e bem-estar", preco: 120, duracaoMin: 60 },
 ];
 
+/** Segunda a sábado, das 8h às 19h (igual ao horário da clínica). */
+export function agendaPadrao(): Configuracoes["agenda"] {
+  const util = { aberto: true, inicio: "08:00", fim: "19:00" };
+  return {
+    iaAgenda: true,
+    duracaoAvaliacaoMin: 30,
+    intervaloMin: 30,
+    antecedenciaMin: 120,
+    diasAFrente: 14,
+    semana: [{ aberto: false, inicio: "08:00", fim: "19:00" }, util, util, util, util, util, util].map((d) => ({ ...d })),
+  };
+}
+
 export function configuracoesPadrao(): Configuracoes {
   return {
     clinica: {
@@ -43,11 +56,12 @@ export function configuracoesPadrao(): Configuracoes {
       mensagemBoasVindas:
         "Olá! Aqui é a assistente virtual da Renata Cascaioli 🌸 Como posso te ajudar hoje?\n\n1. Agendar uma avaliação\n2. Conhecer os procedimentos e valores\n3. Falar com a Renata",
       instrucoesExtras:
-        "Sempre convide para a avaliação gratuita. Nunca prometa resultados nem faça diagnósticos. Não confirme horários: colete o melhor dia e período e avise que a Renata confirma.",
+        "Sempre convide para a avaliação gratuita. Nunca prometa resultados nem faça diagnósticos.",
       palavrasEscalacao: ["reclamação", "alergia", "reação", "dor", "cancelar", "reembolso", "falar com a renata", "humano", "atendente"],
     },
     etapas: ETAPAS_PADRAO,
     procedimentos: PROCEDIMENTOS_PADRAO,
+    agenda: agendaPadrao(),
   };
 }
 

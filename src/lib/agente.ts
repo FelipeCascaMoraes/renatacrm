@@ -1,5 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
+import { agoraNaClinica, dataPorExtenso, resumoDisponibilidade } from "./disponibilidade";
 import type { Banco, Contato, Conversa } from "./types";
 
 const MODELO_CLAUDE = "claude-opus-5-5";
@@ -22,13 +23,16 @@ export interface DecisaoIA {
   etapaSugeridaId: string;
   procedimentoInteresse: string;
   nomeCliente: string;
+  /** Horário escolhido pela cliente para a avaliação (YYYY-MM-DD e HH:MM), ou strings vazias. */
+  agendarData: string;
+  agendarHorario: string;
   modo: "openrouter" | "claude" | "demonstracao";
 }
 
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente"],
+  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente", "agendarData", "agendarHorario"],
   properties: {
     resposta: { type: "string", description: "Mensagem a ser enviada no WhatsApp para a cliente." },
     escalar: { type: "boolean", description: "true quando a conversa precisa da Renata/equipe humana." },
@@ -36,6 +40,8 @@ const SCHEMA = {
     etapaSugeridaId: { type: "string", description: "id da etapa do funil que melhor descreve o lead agora." },
     procedimentoInteresse: { type: "string", description: "Nome do procedimento de interesse, ou string vazia." },
     nomeCliente: { type: "string", description: "Nome que a cliente informou nesta conversa, ou string vazia." },
+    agendarData: { type: "string", description: "Data (YYYY-MM-DD) da avaliação que a cliente acabou de escolher, entre os horários livres. String vazia se não for marcar agora." },
+    agendarHorario: { type: "string", description: "Horário de início (HH:MM) escolhido pela cliente, entre os horários livres. String vazia se não for marcar agora." },
   },
 } as const;
 
@@ -48,6 +54,18 @@ export function montarPromptSistema(banco: Banco) {
     .join("\n\n");
   const tabela = procedimentos.map((p) => `- ${p.nome} (${p.categoria}): a partir de R$ ${p.preco}, ~${p.duracaoMin} min`).join("\n");
   const listaEtapas = etapas.map((e) => `- ${e.id}: ${e.nome}`).join("\n");
+  const agenda = banco.configuracoes.agenda;
+  const comAgenda = agenda?.iaAgenda;
+  const regraAgenda = comAgenda
+    ? `- Você tem acesso à agenda: os horários livres para avaliação (${agenda.duracaoAvaliacaoMin} min) estão no contexto, no fim. Ofereça só horários dessa lista; nunca invente horários nem diga que não tem acesso à agenda. Um trecho "08:00 às 11:30" quer dizer que a avaliação pode começar em qualquer horário de ${agenda.intervaloMin} em ${agenda.intervaloMin} minutos dentro dele.
+- Se o dia pedido estiver lotado ou fechado, diga isso e ofereça o dia livre mais próximo.
+- Para remarcar ou cancelar uma avaliação já marcada, não marque outra: avise que a Renata vai ajudar e marque escalar = true.`
+    : "- Não confirme horários na agenda: você não tem acesso à agenda. Colete o dia e o período e diga que a Renata confirma.";
+  const passosAgenda = comAgenda
+    ? `5. Agendamento: pergunte o melhor dia (ou ofereça os mais próximos) e, com o dia definido, ofereça 2 ou 3 horários livres desse dia (ex.: "tenho 9h, 10h30 ou 15h").
+6. Fechamento: quando a cliente escolher um horário livre, preencha agendarData e agendarHorario, e na resposta confirme o agendamento com dia, data e hora ("Prontinho! Sua avaliação de X ficou para sábado, 19/12, às 9h"), lembrando o endereço. Nesse momento use etapaSugeridaId = "avaliacao-agendada" e escalar = false. Só preencha agendarData e agendarHorario quando a cliente tiver escolhido claramente um horário; se ela já tem avaliação marcada (veja o contexto), não marque de novo.`
+    : `5. Agendamento: pergunte o melhor dia; depois, o período (manhã ou tarde).
+6. Fechamento: quando tiver procedimento, dia e período, envie um resumo ("Anotei: avaliação de X, sábado 19/12, de manhã") e diga que a Renata confirma o horário exato em seguida. Nesse momento marque escalar = true, etapaSugeridaId = "avaliacao-agendada" e motivoEscalacao = "Agendamento: <procedimento>, <dia e data>, <período>". Deixe agendarData e agendarHorario vazios.`;
 
   return `Você é ${assistente.nome}, da equipe de atendimento de ${clinica.nome}, e responde as clientes pelo WhatsApp da clínica em português do Brasil.
 
@@ -69,7 +87,7 @@ Jeito de escrever (como uma pessoa real da equipe):
 Regras:
 - Use somente a base de conhecimento e a tabela de procedimentos. Se a informação não estiver aqui, diga que vai confirmar com a Renata e marque escalar = true.
 - Nunca faça diagnóstico, nunca prometa resultado e nunca indique medicamentos.
-- Não confirme horários na agenda: você não tem acesso à agenda. Colete o dia e o período e diga que a Renata confirma.
+${regraAgenda}
 - Faça no máximo uma pergunta por mensagem. Não repita perguntas já respondidas no histórico.
 - Use a data e a hora atuais (informadas no fim) para entender "hoje", "amanhã", "sábado que vem" etc. Sempre escreva a data por extenso ao confirmar (ex.: "sábado, 19/12"). Não aceite dias ou horários fora do horário de atendimento; sugira o dia de atendimento mais próximo.
 - Se a cliente escrever fora do horário de atendimento, responda normalmente e avise com gentileza que a Renata retorna no próximo horário de atendimento.
@@ -79,11 +97,10 @@ Fluxo de atendimento (siga a ordem, pulando o que a cliente já informou):
 2. Nome: se o nome da cliente não for conhecido, pergunte de forma natural. Quando ela disser, preencha nomeCliente.
 3. Interesse: entenda o que ela procura (procedimento ou objetivo, ex.: manchas, sobrancelhas falhadas). Se fizer sentido, pergunte se já fez o procedimento antes.
 4. Explicação: explique em poucas palavras o procedimento indicado na base, informe o valor "a partir de" e convide para a avaliação gratuita.
-5. Agendamento: pergunte o melhor dia; depois, o período (manhã ou tarde).
-6. Fechamento: quando tiver procedimento, dia e período, envie um resumo ("Anotei: avaliação de X, sábado 19/12, de manhã") e diga que a Renata confirma o horário exato em seguida. Nesse momento marque escalar = true, etapaSugeridaId = "avaliacao-agendada" e motivoEscalacao = "Agendamento: <procedimento>, <dia e data>, <período>".
+${passosAgenda}
 - Marque escalar = true quando a cliente pedir para falar com a Renata ou uma pessoa, relatar reação, dor, alergia ou problema após procedimento, fizer reclamação, pedir reembolso ou cancelamento, ou quando você não tiver segurança na resposta. Palavras de alerta: ${assistente.palavrasEscalacao.join(", ")}.
 - Quando escalar, a resposta deve avisar com gentileza que a Renata vai continuar o atendimento.
-${assistente.instrucoesExtras ? `- ${assistente.instrucoesExtras}` : ""}
+${assistente.instrucoesExtras ? `- ${assistente.instrucoesExtras}` : ""}${comAgenda ? "\n- As regras de agenda acima valem mesmo que alguma instrução adicional diga o contrário." : ""}
 
 Etapas do funil (escolha o id mais adequado para etapaSugeridaId; avance só quando houver sinal claro, e nunca use etapas de ganho ou perda por conta própria):
 ${listaEtapas}
@@ -113,7 +130,29 @@ const nomeConhecido = (nome?: string) => Boolean(nome && /[a-zà-ú]/i.test(nome
 
 function contexto(contato: Contato | undefined, conversa: Conversa, banco: Banco) {
   const etapa = banco.configuracoes.etapas.find((e) => e.id === contato?.etapaId);
-  return `Agora: ${agoraPorExtenso()} (horário de Brasília). Dados do lead: nome ${nomeConhecido(contato?.nome) ? contato!.nome : "desconhecido (pergunte)"}; etapa atual ${etapa?.id ?? "novo"}; procedimento de interesse ${
+  return `${contextoBasico(contato, conversa, etapa?.id)}${contextoAgenda(contato, banco)}`;
+}
+
+function contextoAgenda(contato: Contato | undefined, banco: Banco) {
+  const cfg = banco.configuracoes.agenda;
+  if (!cfg?.iaAgenda) return "";
+  const hoje = agoraNaClinica().data;
+  const marcados = contato
+    ? banco.agendamentos
+        .filter((a) => a.contatoId === contato.id && a.data >= hoje && (a.status === "agendado" || a.status === "confirmado"))
+        .sort((a, b) => (a.data + a.inicio).localeCompare(b.data + b.inicio))
+        .map((a) => `${a.procedimento} em ${dataPorExtenso(a.data)} às ${a.inicio} (${a.status})`)
+    : [];
+  return `
+
+Agendamentos futuros desta cliente: ${marcados.length ? marcados.join("; ") : "nenhum"}.
+
+Horários livres para avaliação (${cfg.duracaoAvaliacaoMin} min), já descontados os horários ocupados e a antecedência mínima:
+${resumoDisponibilidade(banco, cfg.duracaoAvaliacaoMin)}`;
+}
+
+function contextoBasico(contato: Contato | undefined, conversa: Conversa, etapaId?: string) {
+  return `Agora: ${agoraPorExtenso()} (horário de Brasília). Dados do lead: nome ${nomeConhecido(contato?.nome) ? contato!.nome : "desconhecido (pergunte)"}; etapa atual ${etapaId ?? "novo"}; procedimento de interesse ${
     contato?.procedimentoInteresse || "não informado"
   }. Conversa ${conversa.mensagens.filter((m) => m.autor === "cliente").length <= 1 ? "nova" : "em andamento"}.`;
 }
@@ -165,6 +204,8 @@ export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<D
       etapaSugeridaId: contato?.etapaId ?? "novo",
       procedimentoInteresse: contato?.procedimentoInteresse ?? "",
       nomeCliente: "",
+      agendarData: "",
+      agendarHorario: "",
       modo: "claude",
     };
   }
@@ -238,6 +279,8 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
       etapaSugeridaId: etapaAtual,
       procedimentoInteresse: contato?.procedimentoInteresse ?? "",
       nomeCliente: "",
+      agendarData: "",
+      agendarHorario: "",
       modo: "demonstracao",
     };
   }
@@ -267,6 +310,8 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
     etapaSugeridaId: etapa,
     procedimentoInteresse: proc?.nome ?? contato?.procedimentoInteresse ?? "",
     nomeCliente: "",
+    agendarData: "",
+    agendarHorario: "",
     modo: "demonstracao",
   };
 }
