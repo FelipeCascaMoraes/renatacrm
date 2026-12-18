@@ -28,6 +28,8 @@ export interface Mensagem {
   criadoEm: string;
   /** id da mensagem no WhatsApp (wamid), quando veio ou foi enviada pela API. */
   waId?: string;
+  /** Foto enviada junto (ex.: foto da base de conhecimento mandada pela IA). */
+  midia?: { url: string; legenda?: string };
 }
 
 export interface Conversa {

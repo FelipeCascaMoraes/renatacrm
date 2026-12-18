@@ -1,7 +1,7 @@
 import "server-only";
 import { alterarBanco, lerBanco, novoId } from "./store";
-import { gerarResposta } from "./agente";
-import { enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
+import { gerarResposta, resolverFotos } from "./agente";
+import { enviarImagemWhatsApp, enviarTextoWhatsApp, mesmoTelefone, whatsappConfigurado } from "./whatsapp";
 import { dataPorExtenso, paraMinutos, proximosHorarios, verificarHorario } from "./disponibilidade";
 import type { MotivoIndisponivel } from "./disponibilidade";
 import type { Banco, Contato, Conversa, Mensagem } from "./types";
@@ -14,7 +14,16 @@ export function criarMensagem(autor: Mensagem["autor"], texto: string): Mensagem
  * Faz a IA responder a conversa, se ela estiver com a IA e a assistente estiver ativa.
  * A chamada ao modelo acontece fora da trava de escrita do banco.
  */
-export async function responderComIA(conversaId: string): Promise<{ erro?: string; modo?: string; resposta?: string; mensagemId?: string }> {
+export interface RespostaIA {
+  erro?: string;
+  modo?: string;
+  resposta?: string;
+  mensagemId?: string;
+  /** Fotos da base que a IA mandou junto, já gravadas na conversa (enviar depois do texto). */
+  fotos?: Array<{ mensagemId: string; url: string }>;
+}
+
+export async function responderComIA(conversaId: string): Promise<RespostaIA> {
   const banco = await lerBanco();
   const conversa = banco.conversas.find((c) => c.id === conversaId);
   if (!conversa || conversa.status !== "ia" || !banco.configuracoes.assistente.ativo) return {};
@@ -40,6 +49,11 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
   }
 
   const msgIA = criarMensagem("ia", decisao.resposta);
+  // Fotos escolhidas pela IA: os códigos valem para a base lida antes de chamar o modelo.
+  let msgsFotos = resolverFotos(banco, decisao.fotosEnviar).map((f) => ({
+    ...criarMensagem("ia", `[Foto enviada: ${f.item}${f.legenda ? ` — ${f.legenda}` : ""}]`),
+    midia: { url: f.url, ...(f.legenda ? { legenda: f.legenda } : {}) },
+  }));
   const enviada = await alterarBanco((b) => {
     const c = b.conversas.find((x) => x.id === conversaId);
     if (!c || c.status !== "ia") return false; // a equipe pode ter assumido enquanto a IA pensava
@@ -70,10 +84,11 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
       } else {
         msgIA.texto = r.resposta;
         etapaSugerida = contato.etapaId;
+        msgsFotos = []; // a resposta virou outra (horário indisponível): as fotos não fazem mais sentido
       }
     }
 
-    c.mensagens.push(msgIA);
+    c.mensagens.push(msgIA, ...msgsFotos);
     if (decisao.escalar) {
       c.status = "equipe";
       c.motivoEscalacao = decisao.motivoEscalacao || "A IA pediu ajuda da equipe.";
@@ -94,7 +109,8 @@ export async function responderComIA(conversaId: string): Promise<{ erro?: strin
     }
     return true;
   });
-  return enviada ? { modo: decisao.modo, resposta: msgIA.texto, mensagemId: msgIA.id } : { modo: decisao.modo };
+  if (!enviada) return { modo: decisao.modo };
+  return { modo: decisao.modo, resposta: msgIA.texto, mensagemId: msgIA.id, fotos: msgsFotos.map((m) => ({ mensagemId: m.id, url: m.midia.url })) };
 }
 
 const MOTIVOS: Record<MotivoIndisponivel, string> = {
@@ -167,10 +183,10 @@ export function marcarAvaliacao(
  * (assim o eco que volta pelo webhook não é registrado de novo).
  * Se falhar, deixa um aviso de sistema na conversa e devolve o erro.
  */
-export async function entregarNoWhatsApp(conversaId: string, mensagemId: string, destino: string, texto: string): Promise<string | null> {
+export async function entregarNoWhatsApp(conversaId: string, mensagemId: string, destino: string, texto: string, imagemUrl?: string): Promise<string | null> {
   if (!whatsappConfigurado()) return null;
   try {
-    const waId = await enviarTextoWhatsApp(destino, texto);
+    const waId = imagemUrl ? await enviarImagemWhatsApp(destino, imagemUrl) : await enviarTextoWhatsApp(destino, texto);
     if (waId) {
       await alterarBanco((b) => {
         const m = b.conversas.find((x) => x.id === conversaId)?.mensagens.find((x) => x.id === mensagemId);
@@ -184,12 +200,20 @@ export async function entregarNoWhatsApp(conversaId: string, mensagemId: string,
     await alterarBanco((b) => {
       const c = b.conversas.find((x) => x.id === conversaId);
       if (!c) return;
-      c.mensagens.push(criarMensagem("sistema", `Mensagem não entregue no WhatsApp (${erro.slice(0, 160)}).`));
+      c.mensagens.push(criarMensagem("sistema", `${imagemUrl ? "Foto não entregue" : "Mensagem não entregue"} no WhatsApp (${erro.slice(0, 160)}).`));
       c.naoLidas += 1;
       c.atualizadoEm = new Date().toISOString();
     });
     return erro;
   }
+}
+
+/** Envia a resposta da IA: primeiro o texto, depois as fotos, na ordem. */
+export async function entregarRespostaIA(conversaId: string, ia: RespostaIA, destino: string) {
+  if (!ia.resposta || !ia.mensagemId) return;
+  const erro = await entregarNoWhatsApp(conversaId, ia.mensagemId, destino, ia.resposta);
+  if (erro) return; // sem o texto, as fotos chegariam soltas
+  for (const f of ia.fotos ?? []) await entregarNoWhatsApp(conversaId, f.mensagemId, destino, "", f.url);
 }
 
 /**
@@ -207,9 +231,17 @@ export async function registrarMensagemDaClinica(dados: { telefone: string; text
     const texto = dados.texto.trim();
     const limite = Date.now() - 5 * 60_000;
     // Eco de uma mensagem enviada pelo CRM cujo id ainda não tinha sido gravado.
+    // Foto enviada pelo CRM volta como "[Enviado pelo celular: uma imagem]".
+    const ecoDeImagem = texto.startsWith("[Enviado pelo celular: uma imagem]");
     const eco = [...conversa.mensagens]
       .reverse()
-      .find((m) => (m.autor === "ia" || m.autor === "equipe") && !m.waId && m.texto.trim() === texto && Date.parse(m.criadoEm) >= limite);
+      .find(
+        (m) =>
+          (m.autor === "ia" || m.autor === "equipe") &&
+          !m.waId &&
+          (m.midia ? ecoDeImagem : m.texto.trim() === texto) &&
+          Date.parse(m.criadoEm) >= limite,
+      );
     if (eco) {
       eco.waId = dados.waId;
       return;

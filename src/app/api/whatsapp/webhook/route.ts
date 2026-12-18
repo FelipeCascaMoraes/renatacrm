@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { entregarNoWhatsApp, registrarFalhaDeEntrega, registrarMensagemDaClinica, registrarMensagemRecebida, responderComIA } from "@/lib/atendimento";
+import { entregarRespostaIA, registrarFalhaDeEntrega, registrarMensagemDaClinica, registrarMensagemRecebida, responderComIA } from "@/lib/atendimento";
 import { extrairMensagens, extrairStatus, instanciaDoPayload, instanciaWhatsApp, nomeEvento, tokenWebhookValido } from "@/lib/whatsapp";
 import type { MensagemRecebida, StatusEntrega } from "@/lib/whatsapp";
 
@@ -41,7 +41,7 @@ async function processar(mensagens: MensagemRecebida[]) {
       const r = await registrarMensagemRecebida({ telefone: `+${m.de}`, texto: m.texto, nome: m.nome, whatsapp: m.de, waId: m.waId });
       if (!r) continue; // mensagem repetida
       const ia = await responderComIA(r.conversaId);
-      if (ia.resposta && ia.mensagemId) await entregarNoWhatsApp(r.conversaId, ia.mensagemId, m.de, ia.resposta);
+      await entregarRespostaIA(r.conversaId, ia, m.de);
     } catch (e) {
       console.error("[WhatsApp] falha ao processar mensagem:", e);
     }

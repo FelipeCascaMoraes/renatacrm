@@ -64,6 +64,32 @@ export async function enviarTextoWhatsApp(para: string, texto: string) {
   return json?.key?.id;
 }
 
+/**
+ * Envia uma imagem a partir de um link público (o servidor da Evolution baixa a foto).
+ * Retorna o id da mensagem no WhatsApp, quando a API informa.
+ */
+export async function enviarImagemWhatsApp(para: string, url: string, legenda?: string) {
+  const caminho = `/message/sendMedia/${encodeURIComponent(instanciaWhatsApp())}`;
+  const numero = para.replace(/\D/g, "");
+  const ext = url.split("?")[0].split(".").pop()?.toLowerCase();
+  const midia = {
+    mediatype: "image",
+    mimetype: ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg",
+    media: url,
+    caption: legenda ?? "",
+    fileName: `foto.${ext === "png" || ext === "webp" ? ext : "jpg"}`,
+  };
+  try {
+    const json = await evolution<{ key?: { id?: string } }>(caminho, "POST", { number: numero, ...midia });
+    return json?.key?.id;
+  } catch (e) {
+    // Versões mais antigas esperam os dados da mídia dentro de "mediaMessage".
+    if (!(e instanceof ErroEvolution) || e.status !== 400) throw e;
+    const json = await evolution<{ key?: { id?: string } }>(caminho, "POST", { number: numero, mediaMessage: midia });
+    return json?.key?.id;
+  }
+}
+
 /** O webhook leva um token secreto na URL (?token=...), porque a Evolution não assina as chamadas. */
 export function tokenWebhookValido(token: string | null) {
   const esperado = process.env.EVOLUTION_WEBHOOK_TOKEN;

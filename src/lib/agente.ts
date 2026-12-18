@@ -26,13 +26,52 @@ export interface DecisaoIA {
   /** Horário escolhido pela cliente para a avaliação (YYYY-MM-DD e HH:MM), ou strings vazias. */
   agendarData: string;
   agendarHorario: string;
+  /** Códigos das fotos da base (ex.: "F3") que devem ir para a cliente depois do texto. */
+  fotosEnviar: string[];
   modo: "openrouter" | "claude" | "demonstracao";
+}
+
+/** No máximo quantas fotos a IA manda de uma vez. */
+const MAX_FOTOS_POR_RESPOSTA = 3;
+
+export interface FotoDisponivel {
+  codigo: string;
+  url: string;
+  legenda: string;
+  item: string;
+}
+
+/**
+ * Fotos dos itens ativos da base, com um código curto para a IA escolher (F1, F2...).
+ * A IA só vê o código e a descrição, nunca o link, para não inventar endereços.
+ */
+export function fotosDisponiveis(banco: Banco): FotoDisponivel[] {
+  const lista: FotoDisponivel[] = [];
+  for (const k of banco.conhecimento) {
+    if (!k.ativo) continue;
+    for (const f of k.fotos ?? []) {
+      if (!f.url) continue;
+      lista.push({ codigo: `F${lista.length + 1}`, url: f.url, legenda: f.legenda?.trim() ?? "", item: k.titulo });
+    }
+  }
+  return lista;
+}
+
+/** Transforma os códigos escolhidos pela IA nas fotos de verdade (ignora códigos inexistentes e repetidos). */
+export function resolverFotos(banco: Banco, codigos: string[] | undefined): FotoDisponivel[] {
+  const todas = fotosDisponiveis(banco);
+  const escolhidas: FotoDisponivel[] = [];
+  for (const c of codigos ?? []) {
+    const f = todas.find((x) => x.codigo.toUpperCase() === String(c).trim().toUpperCase());
+    if (f && !escolhidas.includes(f)) escolhidas.push(f);
+  }
+  return escolhidas.slice(0, MAX_FOTOS_POR_RESPOSTA);
 }
 
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente", "agendarData", "agendarHorario"],
+  required: ["resposta", "escalar", "motivoEscalacao", "etapaSugeridaId", "procedimentoInteresse", "nomeCliente", "agendarData", "agendarHorario", "fotosEnviar"],
   properties: {
     resposta: { type: "string", description: "Mensagem a ser enviada no WhatsApp para a cliente." },
     escalar: { type: "boolean", description: "true quando a conversa precisa da Renata/equipe humana." },
@@ -42,6 +81,11 @@ const SCHEMA = {
     nomeCliente: { type: "string", description: "Nome que a cliente informou nesta conversa, ou string vazia." },
     agendarData: { type: "string", description: "Data (YYYY-MM-DD) da avaliação que a cliente acabou de escolher, entre os horários livres. String vazia se não for marcar agora." },
     agendarHorario: { type: "string", description: "Horário de início (HH:MM) escolhido pela cliente, entre os horários livres. String vazia se não for marcar agora." },
+    fotosEnviar: {
+      type: "array",
+      items: { type: "string" },
+      description: `Códigos (ex.: "F2") das fotos da lista "Fotos que você pode enviar" que vão para a cliente logo depois da resposta. No máximo ${MAX_FOTOS_POR_RESPOSTA}. Lista vazia na maioria das mensagens.`,
+    },
   },
 } as const;
 
@@ -57,6 +101,11 @@ export function montarPromptSistema(banco: Banco) {
   const instrucoesExtras = limpar(assistente.instrucoesExtras ?? "");
   const tabela = procedimentos.map((p) => `- ${p.nome} (${p.categoria}): a partir de R$ ${p.preco}, ~${p.duracaoMin} min`).join("\n");
   const listaEtapas = etapas.map((e) => `- ${e.id}: ${e.nome}`).join("\n");
+  const fotos = fotosDisponiveis(banco);
+  const listaFotos = fotos.map((f) => `- ${f.codigo}: ${f.item}${f.legenda ? ` — ${f.legenda}` : ""}`).join("\n");
+  const regraFotos = fotos.length
+    ? `- FOTOS: você pode mandar fotos da lista "Fotos que você pode enviar". Mande quando a cliente pedir fotos (de resultados, antes e depois, do procedimento ou da clínica) ou quando uma foto ajudar muito a explicar. Escolha pela descrição só fotos do assunto da conversa, no máximo ${MAX_FOTOS_POR_RESPOSTA}, e coloque os códigos em fotosEnviar. A resposta em texto vai antes das fotos: introduza com naturalidade ("Vou te mandar umas fotos de resultados da Renata 😊"). Não mande de novo fotos que já foram enviadas nesta conversa (aparecem no histórico como "[Foto enviada: ...]"). Se não houver foto do assunto pedido, diga que vai pedir para a Renata te mandar e marque escalar = true. Nunca invente códigos.`
+    : `- FOTOS: você não tem fotos para mandar. Se a cliente pedir fotos, diga que vai pedir para a Renata te mandar e marque escalar = true.`;
   const agenda = banco.configuracoes.agenda;
   const comAgenda = agenda?.iaAgenda;
   const regraAgenda = comAgenda
@@ -93,6 +142,7 @@ Regras:
 - Use somente a base de conhecimento e a tabela de procedimentos. Se a informação não estiver aqui, diga que vai confirmar com a Renata e marque escalar = true.
 - Nunca faça diagnóstico, nunca prometa resultado e nunca indique medicamentos.
 ${regraAgenda}
+${regraFotos}
 - Faça no máximo uma pergunta por mensagem. Não repita perguntas já respondidas no histórico.
 - Use a data e a hora atuais (informadas no fim) para entender "hoje", "amanhã", "sábado que vem" etc. Sempre escreva a data por extenso ao confirmar (ex.: "sábado, 19/12"). Não aceite dias ou horários fora do horário de atendimento; sugira o dia de atendimento mais próximo.
 - Se a cliente escrever fora do horário de atendimento, responda normalmente e avise com gentileza que a Renata retorna no próximo horário de atendimento.
@@ -114,7 +164,7 @@ Procedimentos e valores:
 ${tabela}
 
 Base de conhecimento:
-${base}`;
+${base}${fotos.length ? `\n\nFotos que você pode enviar (código: assunto — descrição):\n${listaFotos}` : ""}`;
 }
 
 /**
@@ -226,12 +276,13 @@ export async function gerarResposta(banco: Banco, conversa: Conversa): Promise<D
       nomeCliente: "",
       agendarData: "",
       agendarHorario: "",
+      fotosEnviar: [],
       modo: "claude",
     };
   }
   const texto = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   const json = JSON.parse(texto) as Omit<DecisaoIA, "modo">;
-  return { ...json, modo: "claude" };
+  return { ...json, fotosEnviar: Array.isArray(json.fotosEnviar) ? json.fotosEnviar : [], modo: "claude" };
 }
 
 /** OpenRouter (API compatível com a da OpenAI), com saída em JSON validada pelo schema. */
@@ -266,7 +317,8 @@ async function gerarRespostaOpenRouter(banco: Banco, conversa: Conversa, contato
 
   const texto: string = json?.choices?.[0]?.message?.content ?? "";
   try {
-    return { ...(JSON.parse(texto) as Omit<DecisaoIA, "modo">), modo: "openrouter" };
+    const d = JSON.parse(texto) as Omit<DecisaoIA, "modo">;
+    return { ...d, fotosEnviar: Array.isArray(d.fotosEnviar) ? d.fotosEnviar : [], modo: "openrouter" };
   } catch {
     throw new Error("A IA devolveu uma resposta fora do formato esperado.");
   }
@@ -301,6 +353,7 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
       nomeCliente: "",
       agendarData: "",
       agendarHorario: "",
+      fotosEnviar: [],
       modo: "demonstracao",
     };
   }
@@ -332,6 +385,7 @@ function respostaDemonstracao(banco: Banco, conversa: Conversa, contato?: Contat
     nomeCliente: "",
     agendarData: "",
     agendarHorario: "",
+    fotosEnviar: [],
     modo: "demonstracao",
   };
 }

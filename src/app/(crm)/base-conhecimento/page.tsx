@@ -104,6 +104,7 @@ function AreaFotos({ fotos, setFotos }: { fotos: FotoEditavel[]; setFotos: React
         <UploadCloud size={26} className={arrastando ? "text-ameixa" : "text-ouro"} />
         <p className="text-sm font-medium text-tinta">{arrastando ? "Solte para anexar" : "Arraste as fotos aqui ou clique para escolher"}</p>
         <p className="text-xs text-mudo">JPG, PNG ou WEBP · também dá para colar com Ctrl+V</p>
+        <p className="text-xs text-mudo">A IA pode mandar estas fotos no WhatsApp quando a cliente pedir. Descreva cada uma na legenda.</p>
         <input
           ref={input}
           type="file"
@@ -142,7 +143,7 @@ function AreaFotos({ fotos, setFotos }: { fotos: FotoEditavel[]; setFotos: React
               <input
                 value={f.legenda ?? ""}
                 onChange={(e) => setFotos((lista) => lista.map((x) => (x.chave === f.chave ? { ...x, legenda: e.target.value } : x)))}
-                placeholder="Legenda (opcional)"
+                placeholder="Descreva a foto (a IA escolhe por aqui)"
                 className="w-full border-t border-linha px-2.5 py-1.5 text-xs outline-none placeholder:text-mudo focus:bg-rosa-claro/40"
               />
             </div>
@@ -258,6 +259,8 @@ interface MsgSim {
   autor: "cliente" | "ia";
   texto: string;
   info?: string;
+  /** Foto que a IA mandaria (o texto fica "[Foto enviada: ...]", para o histórico da IA). */
+  foto?: string;
 }
 
 function Simulador() {
@@ -275,7 +278,7 @@ function Simulador() {
     setTexto("");
     setPensando(true);
     try {
-      const j = await api<{ resposta: string; escalar: boolean; motivoEscalacao: string; etapaSugeridaId: string; procedimentoInteresse: string; modo: string }>(
+      const j = await api<{ resposta: string; escalar: boolean; motivoEscalacao: string; etapaSugeridaId: string; procedimentoInteresse: string; modo: string; fotos?: Array<{ url: string; legenda: string; item: string }> }>(
         "/api/ia/testar",
         "POST",
         { historico: historico.map(({ autor, texto }) => ({ autor, texto })) },
@@ -284,7 +287,8 @@ function Simulador() {
       const info = [j.escalar ? `⚠ Transferiria para a equipe: ${j.motivoEscalacao}` : null, `Etapa sugerida: ${etapa}`, j.procedimentoInteresse ? `Interesse: ${j.procedimentoInteresse}` : null, j.modo === "demonstracao" ? "modo demonstração" : null]
         .filter(Boolean)
         .join(" · ");
-      setMsgs((m) => [...m, { autor: "ia", texto: j.resposta, info }]);
+      const fotos: MsgSim[] = (j.fotos ?? []).map((f) => ({ autor: "ia", texto: `[Foto enviada: ${f.item}${f.legenda ? ` — ${f.legenda}` : ""}]`, foto: f.url }));
+      setMsgs((m) => [...m, { autor: "ia", texto: j.resposta, info }, ...fotos]);
     } catch (err) {
       setMsgs((m) => [...m, { autor: "ia", texto: `Erro: ${err instanceof Error ? err.message : err}` }]);
     } finally {
@@ -319,7 +323,12 @@ function Simulador() {
         )}
         {msgs.map((m, i) => (
           <div key={i} className={`flex flex-col ${m.autor === "ia" ? "items-end" : "items-start"}`}>
-            <div className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm ${m.autor === "ia" ? "rounded-tr-md bg-ameixa text-white" : "rounded-tl-md border border-linha bg-white"}`}>{m.texto}</div>
+            {m.foto ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={m.foto} alt={m.texto} title={m.texto} className="max-h-48 max-w-[85%] rounded-2xl rounded-tr-md border border-linha object-cover" />
+            ) : (
+              <div className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm ${m.autor === "ia" ? "rounded-tr-md bg-ameixa text-white" : "rounded-tl-md border border-linha bg-white"}`}>{m.texto}</div>
+            )}
             {m.info && <span className="mt-1 max-w-[85%] text-right text-[11px] text-suave">{m.info}</span>}
           </div>
         ))}

@@ -96,8 +96,9 @@ function Central() {
         <ul className="rolagem flex-1 space-y-1 overflow-y-auto px-2">
           {lista.map((c) => {
             const ct = banco.contatos.find((x) => x.id === c.contatoId);
-            const ultima = [...c.mensagens].reverse().find((m) => m.autor !== "sistema");
+            let ultima = [...c.mensagens].reverse().find((m) => m.autor !== "sistema");
             const prefixo = ultima?.autor === "ia" ? "Assistente: " : ultima?.autor === "equipe" ? "Você: " : "";
+            if (ultima?.midia) ultima = { ...ultima, texto: "📷 Foto" };
             return (
               <li key={c.id}>
                 <button
@@ -305,6 +306,13 @@ function Painel({ conversa }: { conversa: Conversa }) {
               )}
               <div className={`flex max-w-[68%] flex-col ${daClinica ? "items-end" : "items-start"}`}>
                 <span className="mb-1 text-xs text-suave">{m.autor === "cliente" ? contato?.nome : m.autor === "ia" ? nomeIA : "Renata (equipe)"}</span>
+                {m.midia ? (
+                  <a href={m.midia.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-2xl border border-linha bg-white" title={m.midia.legenda ?? "Foto enviada"}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={m.midia.url} alt={m.midia.legenda ?? "Foto enviada"} className="max-h-64 w-auto object-cover" />
+                    {m.midia.legenda && <span className="block px-3 py-1.5 text-xs text-suave">{m.midia.legenda}</span>}
+                  </a>
+                ) : (
                 <div
                   className={`whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${
                     m.autor === "cliente" ? "rounded-tl-md bg-white text-tinta border border-linha" : m.autor === "ia" ? "rounded-tr-md bg-ameixa text-white" : "rounded-tr-md bg-ouro text-white"
@@ -312,6 +320,7 @@ function Painel({ conversa }: { conversa: Conversa }) {
                 >
                   {m.texto}
                 </div>
+                )}
                 <span className="mt-1 text-[11px] text-mudo">{dataHora(m.criadoEm)}</span>
               </div>
             </div>

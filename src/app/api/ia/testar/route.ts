@@ -1,6 +1,6 @@
 import { exigirLogin } from "@/lib/firebase-admin";
 import { lerBanco } from "@/lib/store";
-import { gerarResposta } from "@/lib/agente";
+import { gerarResposta, resolverFotos } from "@/lib/agente";
 import type { Conversa } from "@/lib/types";
 
 /** Simulador: testa a IA com a base de conhecimento atual, sem salvar nada. */
@@ -21,7 +21,8 @@ export async function POST(request: Request) {
     mensagens: historico.map((m, i) => ({ id: String(i), autor: m.autor, texto: m.texto, criadoEm: agora })),
   };
   try {
-    return Response.json(await gerarResposta(banco, conversa));
+    const decisao = await gerarResposta(banco, conversa);
+    return Response.json({ ...decisao, fotos: resolverFotos(banco, decisao.fotosEnviar) });
   } catch (e) {
     return Response.json({ erro: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
