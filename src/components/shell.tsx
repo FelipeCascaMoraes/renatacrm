@@ -17,6 +17,13 @@ export const PAGINAS = [
   { href: "/configuracoes", rotulo: "Configurações", icone: Settings, sub: "Dados da clínica, assistente virtual, funil e procedimentos." },
 ];
 
+const GRUPOS = [
+  { titulo: "Atendimento", hrefs: ["/dashboard", "/contatos", "/agenda", "/funil", "/conversas"] },
+  { titulo: "Gestão", hrefs: ["/financeiro"] },
+  { titulo: "Inteligência artificial", hrefs: ["/base-conhecimento"] },
+  { titulo: "Sistema", hrefs: ["/configuracoes"] },
+];
+
 export function Sidebar() {
   const path = usePathname();
   const { banco } = useDados();
@@ -27,29 +34,36 @@ export function Sidebar() {
       <div className="flex h-[92px] items-center justify-center border-b border-rosa-linha px-4">
         <Image src="/brand/logo-recortado.png" alt="Renata Cascaioli – Estética e Sobrancelhas" width={407} height={184} className="h-auto w-[180px]" priority />
       </div>
-      <nav className="flex-1 space-y-1 p-3">
-        {PAGINAS.map((p) => {
-          const ativo = path.startsWith(p.href);
-          const Icone = p.icone;
-          return (
-            <Link
-              key={p.href}
-              href={p.href}
-              className={`relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm transition-colors ${
-                ativo
-                  ? "border-white/80 bg-white/75 font-medium text-ameixa shadow-sm"
-                  : "border-transparent text-texto hover:bg-white/45"
-              }`}
-            >
-              {ativo && <span className="absolute -left-3 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-ameixa" />}
-              <Icone size={18} className={ativo ? "text-ameixa" : "text-ouro"} />
-              <span className="flex-1">{p.rotulo}</span>
-              {p.href === "/conversas" && pendentes > 0 && (
-                <span className="chip bg-ouro px-2 text-white">{pendentes}</span>
-              )}
-            </Link>
-          );
-        })}
+      <nav className="flex-1 space-y-4 overflow-y-auto p-3">
+        {GRUPOS.map((g) => (
+          <div key={g.titulo}>
+            <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-suave">{g.titulo}</div>
+            <div className="space-y-1">
+              {PAGINAS.filter((p) => g.hrefs.includes(p.href)).map((p) => {
+                const ativo = path.startsWith(p.href);
+                const Icone = p.icone;
+                return (
+                  <Link
+                    key={p.href}
+                    href={p.href}
+                    className={`relative flex items-center gap-3 rounded-xl border px-3 py-2 text-sm transition-colors ${
+                      ativo
+                        ? "border-white/80 bg-white/75 font-medium text-ameixa shadow-sm"
+                        : "border-transparent text-texto hover:bg-white/45"
+                    }`}
+                  >
+                    {ativo && <span className="absolute -left-3 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-ameixa" />}
+                    <Icone size={18} className={ativo ? "text-ameixa" : "text-ouro"} />
+                    <span className="flex-1">{p.rotulo}</span>
+                    {p.href === "/conversas" && pendentes > 0 && (
+                      <span className="chip bg-ouro px-2 text-white">{pendentes}</span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
       {loginAtivo && (
         <div className="border-t border-rosa-linha p-3">
@@ -58,7 +72,7 @@ export function Sidebar() {
             className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm text-texto transition-colors hover:bg-white/45 hover:text-ameixa"
           >
             <LogOut size={18} className="text-ouro" />
-            <span>Sair</span>
+            <span>Sair da conta</span>
           </button>
         </div>
       )}
