@@ -49,6 +49,12 @@ const ALTURA_HORA = 64; // px
 
 /* ---------------- Formulário ---------------- */
 
+// Vários procedimentos no mesmo atendimento ficam no mesmo campo de texto, separados por " + ".
+const SEPARADOR_PROCS = " + ";
+const separarProcedimentos = (texto?: string) =>
+  (texto ?? "").split(SEPARADOR_PROCS).map((p) => p.trim()).filter(Boolean);
+const juntarProcedimentos = (lista: string[]) => lista.map((p) => p.trim()).filter(Boolean).join(SEPARADOR_PROCS);
+
 function AgendamentoForm({
   agendamento,
   sugestao,
@@ -69,16 +75,31 @@ function AgendamentoForm({
     status: agendamento?.status ?? ("agendado" as StatusAgendamento),
     observacoes: agendamento?.observacoes ?? "",
   });
+  const [procs, setProcs] = useState<string[]>(() => separarProcedimentos(agendamento?.procedimento));
+  const [novoProc, setNovoProc] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
   if (!banco) return null;
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((s) => ({ ...s, [k]: e.target.value }));
 
-  const escolherProcedimento = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // A duração passa a ser a soma dos procedimentos do catálogo escolhidos.
+  const mudarProcs = (lista: string[]) => {
+    setProcs(lista);
+    const total = lista.reduce((t, nome) => t + (banco.configuracoes.procedimentos.find((x) => x.nome === nome)?.duracaoMin ?? 0), 0);
+    if (total > 0) setF((s) => ({ ...s, duracaoMin: String(total) }));
+  };
+  const adicionarProc = (nome: string) => {
+    const n = nome.trim();
+    setNovoProc("");
+    if (!n || procs.some((p) => normalizar(p) === normalizar(n))) return;
+    mudarProcs([...procs, n]);
+  };
+  const digitarProc = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nome = e.target.value;
-    const p = banco.configuracoes.procedimentos.find((x) => x.nome === nome);
-    setF((s) => ({ ...s, procedimento: nome, duracaoMin: p ? String(p.duracaoMin) : s.duracaoMin }));
+    // Escolheu da lista: entra direto.
+    if (banco.configuracoes.procedimentos.some((x) => x.nome === nome)) adicionarProc(nome);
+    else setNovoProc(nome);
   };
 
   // Aviso (não bloqueia) quando o horário cruza com outro atendimento do dia.
@@ -107,7 +128,7 @@ function AgendamentoForm({
     const dados = {
       ...f,
       clienteNome: f.clienteNome.trim(),
-      procedimento: bloqueio ? "" : f.procedimento.trim(),
+      procedimento: bloqueio ? "" : juntarProcedimentos([...procs, ...(procs.includes(novoProc.trim()) ? [] : [novoProc])]),
       status: bloqueio ? ("confirmado" as StatusAgendamento) : f.status,
       duracaoMin: Number(f.duracaoMin) || 30,
       contatoId: contato?.id,
@@ -158,8 +179,34 @@ function AgendamentoForm({
       )}
       {!bloqueio && (
       <div className="col-span-2">
-        <label className="rotulo">Procedimento</label>
-        <input className="campo" list="agenda-procs" value={f.procedimento} onChange={escolherProcedimento} placeholder="Ex.: Limpeza de pele" />
+        <label className="rotulo">Procedimentos</label>
+        {procs.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {procs.map((p) => (
+              <span key={p} className="chip inline-flex items-center gap-1.5 border border-linha bg-bege px-3 py-1 text-sm text-tinta">
+                {p}
+                <button type="button" onClick={() => mudarProcs(procs.filter((x) => x !== p))} className="text-suave hover:text-ameixa" aria-label={`Remover ${p}`}>
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <input
+          className="campo"
+          list="agenda-procs"
+          value={novoProc}
+          onChange={digitarProc}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              adicionarProc(novoProc);
+            }
+          }}
+          onBlur={() => adicionarProc(novoProc)}
+          placeholder={procs.length ? "Adicionar outro procedimento" : "Ex.: Limpeza de pele"}
+        />
+        <p className="mt-1 text-xs text-mudo">Escolha na lista ou digite e tecle Enter. Pode adicionar vários; a duração soma sozinha.</p>
         <datalist id="agenda-procs">{banco.configuracoes.procedimentos.map((p) => <option key={p.id} value={p.nome} />)}</datalist>
       </div>
       )}
